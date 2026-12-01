@@ -14,6 +14,7 @@ import (
 func TestLoad(t *testing.T) {
 	dir := testutil.Config(t, `image: test:latest
 privileged: true
+runtime: sysbox-runc
 command: [sleep, infinity]
 environment:
   HELLO: world
@@ -48,7 +49,7 @@ git_worktree:
 	if cfg.GitWorktree.Mode != GitWorktreeReplace {
 		t.Fatalf("git_worktree.mode = %q", cfg.GitWorktree.Mode)
 	}
-	if cfg.Image != "test:latest" || !cfg.Privileged || cfg.Environment["HELLO"] != "world" || !reflect.DeepEqual(cfg.Volumes, want) {
+	if cfg.Image != "test:latest" || !cfg.Privileged || cfg.Runtime != "sysbox-runc" || cfg.Environment["HELLO"] != "world" || !reflect.DeepEqual(cfg.Volumes, want) {
 		t.Fatalf("unexpected configuration: %+v", cfg)
 	}
 	wantScripts := []Script{{File: filepath.Join(dir, "create.sh")}, {File: filepath.Join(paths.Home, "second.sh")}}

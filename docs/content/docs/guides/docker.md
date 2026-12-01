@@ -29,3 +29,4 @@ Each inner daemon starts with an empty image store, so every container downloads
 ## Trade-offs
 
 - **Containers are privileged.** The inner daemon needs `privileged: true`, which gives the container broad access to the host. See [Security](../../security).
+  If [Sysbox](https://github.com/nestybox/sysbox) is installed and registered with the Docker daemon, replace `privileged: true` with `runtime: sysbox-runc`. The inner daemon then runs in an unprivileged container, and root in the container isn't root on the host.

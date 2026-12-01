@@ -41,6 +41,8 @@ type Config struct {
 	Command []string `yaml:"command" json:"command"`
 	// Run containers with `--privileged`, for example for Docker-in-Docker. Privileged containers have broad access to the host.
 	Privileged bool `yaml:"privileged" json:"privileged"`
+	// OCI runtime for new containers, passed to `docker run --runtime`. The runtime must be registered with the Docker daemon. For example, `sysbox-runc` from [Sysbox](https://github.com/nestybox/sysbox) runs Docker-in-Docker without `privileged`. When unset, Docker uses its default runtime.
+	Runtime string `yaml:"runtime" json:"runtime"`
 	// Fixed environment variables set when a container is created. Values are strings; variable interpolation is not supported.
 	Environment map[string]string `yaml:"environment" json:"environment"`
 	// Mounts added to each new container, in the Compose long form: host directories and files, and Docker volumes. Isodev adds the workspace mount itself. Mounted sources are visible to the container even when read-only.
