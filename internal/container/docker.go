@@ -91,6 +91,9 @@ func runArgs(r Record, cfg config.Config) ([]string, error) {
 	if cfg.Privileged {
 		args = append(args, "--privileged")
 	}
+	if cfg.Runtime != "" {
+		args = append(args, "--runtime", cfg.Runtime)
+	}
 	keys := make([]string, 0, len(cfg.Environment))
 	for k := range cfg.Environment {
 		keys = append(keys, k)

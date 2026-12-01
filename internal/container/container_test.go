@@ -17,6 +17,7 @@ import (
 func TestRunArgs(t *testing.T) {
 	testutil.Config(t, `image: test:latest
 privileged: true
+runtime: sysbox-runc
 environment:
   HELLO: world
 volumes:
@@ -38,7 +39,7 @@ volumes:
 		t.Fatal(err)
 	}
 	joined := strings.Join(args, " ")
-	for _, expected := range []string{"--privileged", "--env HELLO=world", "--label isodev.managed=true", "--label isodev.workspace=/tmp/ws", "source=" + filepath.Join(paths.Home, "credentials"), "target=/run/secrets/credentials,readonly", "test:latest sleep infinity"} {
+	for _, expected := range []string{"--privileged", "--runtime sysbox-runc", "--env HELLO=world", "--label isodev.managed=true", "--label isodev.workspace=/tmp/ws", "source=" + filepath.Join(paths.Home, "credentials"), "target=/run/secrets/credentials,readonly", "test:latest sleep infinity"} {
 		if !strings.Contains(joined, expected) {
 			t.Errorf("missing %q in %q", expected, joined)
 		}
@@ -69,6 +70,11 @@ func TestVolumeMounts(t *testing.T) {
 	} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("missing %q in %q", want, joined)
+		}
+	}
+	for _, unwanted := range []string{"--privileged", "--runtime"} {
+		if strings.Contains(joined, unwanted) {
+			t.Errorf("unexpected %q in %q", unwanted, joined)
 		}
 	}
 	if got := privateVolumes(r, cfg); len(got) != 1 || got[0] != "isodev-abc-var-lib-docker" {

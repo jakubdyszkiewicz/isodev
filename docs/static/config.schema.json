@@ -155,6 +155,10 @@
       "type": "boolean",
       "description": "Run containers with `--privileged`, for example for Docker-in-Docker. Privileged containers have broad access to the host."
     },
+    "runtime": {
+      "type": "string",
+      "description": "OCI runtime for new containers, passed to `docker run --runtime`. The runtime must be registered with the Docker daemon. For example, `sysbox-runc` from [Sysbox](https://github.com/nestybox/sysbox) runs Docker-in-Docker without `privileged`. When unset, Docker uses its default runtime."
+    },
     "environment": {
       "additionalProperties": {
         "type": "string"
