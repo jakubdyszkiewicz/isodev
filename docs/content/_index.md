@@ -8,7 +8,7 @@ layout: hextra-home
 
 <div class="hx:mt-6 hx:mb-6">
 {{< hextra/hero-badge link="https://github.com/jakubdyszkiewicz/isodev/releases" >}}
-  <span>v0.1.0 · Open source, Apache-2.0</span>
+  <span>v0.1.1 · Open source, Apache-2.0</span>
   {{< icon name="arrow-circle-right" attributes="height=14" >}}
 {{< /hextra/hero-badge >}}
 </div>

@@ -19,7 +19,7 @@ mise use --global github:jakubdyszkiewicz/isodev
 ```
   {{< /tab >}}
   {{< tab name="Release archive" >}}
-Download the archive for your platform from [GitHub Releases](https://github.com/jakubdyszkiewicz/isodev/releases), for example `isodev_0.1.0_linux_amd64.tar.gz`, and put `isodev` on your `PATH`. Archives are available for Linux and macOS on amd64 and arm64, and each release includes a SHA-256 checksums file.
+Download the archive for your platform from [GitHub Releases](https://github.com/jakubdyszkiewicz/isodev/releases), for example `isodev_0.1.1_linux_amd64.tar.gz`, and put `isodev` on your `PATH`. Archives are available for Linux and macOS on amd64 and arm64, and each release includes a SHA-256 checksums file.
   {{< /tab >}}
   {{< tab name="Go" >}}
 With Go 1.24 or later:
