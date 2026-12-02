@@ -1,6 +1,6 @@
 ---
 title: Shared caches
-weight: 9
+weight: 10
 ---
 
 Share download and build caches between all containers, so each new container doesn't download the same tools, modules and packages again. This guide builds on [Project toolchains](../mise) and caches mise downloads, Go modules and builds, npm packages and Playwright browsers.

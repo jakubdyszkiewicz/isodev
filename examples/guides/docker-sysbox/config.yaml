@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=https://isodev.dyszkiewicz.me/config.schema.json
+# A private Docker daemon in each container, in an unprivileged Sysbox container.
+image: isodev-docker:latest
+build:
+  context: image
+# Sysbox must be installed and registered with the Docker daemon. It runs the
+# inner Docker daemon without a privileged container.
+runtime: sysbox-runc
+volumes:
+  # A private volume for each container's /var/lib/docker, on Docker's own disk,
+  # so the inner daemon can use overlay2. It's kept by isodev up --recreate and
+  # removed by isodev down.
+  - type: volume
+    target: /var/lib/docker
+lifecycle:
+  on_start:
+    scripts:
+      - file: hooks/docker.sh

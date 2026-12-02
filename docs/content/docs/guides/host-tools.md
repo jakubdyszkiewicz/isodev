@@ -1,6 +1,6 @@
 ---
 title: Host tools
-weight: 11
+weight: 12
 ---
 
 Make a command-line tool from the host available in the container, together with the environment variables it needs, such as a token or a server address.

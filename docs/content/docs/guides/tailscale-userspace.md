@@ -1,6 +1,6 @@
 ---
 title: Tailscale (userspace)
-weight: 13
+weight: 14
 ---
 
 Put each container on your [Tailscale](https://tailscale.com) network without extra Docker permissions. Tailscale runs with [userspace networking](https://tailscale.com/kb/1112/userspace-networking): your other devices can reach servers in the container, and programs in the container reach your tailnet through an HTTP proxy.

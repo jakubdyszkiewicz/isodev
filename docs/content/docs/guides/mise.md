@@ -1,6 +1,6 @@
 ---
 title: Project toolchains
-weight: 8
+weight: 9
 ---
 
 Install each project's tools, such as Go, Node.js or Python, when its container is created, from the project's [mise](https://mise.jdx.dev) configuration. Different worktrees can use different versions without affecting each other.

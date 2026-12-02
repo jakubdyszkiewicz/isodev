@@ -23,7 +23,8 @@ Each guide adds one feature to your containers and comes with a complete, tested
 ## Tools
 
 {{< cards >}}
-  {{< card link="docker" title="Docker-in-Docker" subtitle="A private Docker daemon per container." >}}
+  {{< card link="docker-sysbox" title="Docker-in-Docker (Sysbox)" subtitle="A private Docker daemon per container, without a privileged container. Recommended." >}}
+  {{< card link="docker" title="Docker-in-Docker (privileged)" subtitle="A private Docker daemon per container, when Sysbox isn't available." >}}
   {{< card link="docker-hub-cache" title="Docker Hub cache" subtitle="Pull Docker Hub images through a cache on the host." >}}
   {{< card link="mise" title="Project toolchains" subtitle="Each project's tools, installed with mise." >}}
   {{< card link="caches" title="Shared caches" subtitle="Download and build caches shared by all containers." >}}

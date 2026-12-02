@@ -1,9 +1,9 @@
 ---
 title: Docker Hub cache
-weight: 7
+weight: 8
 ---
 
-Pull Docker Hub images through a cache on the host, so containers don't each download the same images. This guide builds on [Docker-in-Docker](../docker).
+Pull Docker Hub images through a cache on the host, so containers don't each download the same images. This guide builds on [Docker-in-Docker (privileged)](../docker). With [Sysbox](../docker-sysbox), replace `privileged: true` with `runtime: sysbox-runc` in `config.yaml`.
 
 ## Run the cache
 

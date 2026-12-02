@@ -1,6 +1,6 @@
 ---
 title: Tailscale
-weight: 12
+weight: 13
 ---
 
 Put each container on your [Tailscale](https://tailscale.com) network. You can then reach servers running in a container from your other devices, and the container can reach services on your tailnet.

@@ -1,9 +1,11 @@
 ---
-title: Docker-in-Docker
-weight: 6
+title: Docker-in-Docker (privileged)
+weight: 7
 ---
 
 Give each container its own Docker daemon, so builds, tests and Compose stacks in one workspace don't affect the others or the host's Docker.
+
+This guide runs the containers privileged. If you can install [Sysbox](https://github.com/nestybox/sysbox) where Docker runs, use [Docker-in-Docker (Sysbox)](../docker-sysbox) instead: it gives each container its own daemon without a privileged container.
 
 ## Set up
 
@@ -28,5 +30,4 @@ Each inner daemon starts with an empty image store, so every container downloads
 
 ## Trade-offs
 
-- **Containers are privileged.** The inner daemon needs `privileged: true`, which gives the container broad access to the host. See [Security](../../security).
-  If [Sysbox](https://github.com/nestybox/sysbox) is installed and registered with the Docker daemon, replace `privileged: true` with `runtime: sysbox-runc`. The inner daemon then runs in an unprivileged container, and root in the container isn't root on the host.
+- **Containers are privileged.** The inner daemon needs `privileged: true`, which gives the container broad access to the host; root in the container is effectively root on the host. See [Security](../../security). [Docker-in-Docker (Sysbox)](../docker-sysbox) avoids this.
