@@ -116,4 +116,89 @@ var (
 	)
 
 	zedInstallTaskLong = "Add or update the manually triggered \"Prepare isodev worktree\" task in Zed's global `tasks.json` on this machine, preserving comments and other tasks and backing up the file. Run it from Zed's **Task: Spawn** after opening a worktree."
+
+	egressProxyLong = paragraphs(
+		"The egress proxy runs on the host and adds credentials to HTTPS requests from containers, so that containers hold no credentials: a GitHub token, a Claude subscription token, a Codex login, and logins of OAuth services from `egress_proxy.oauth`. It also signs Git commits with an SSH key. Connections to all other hosts pass through it unread.",
+		"Credentials are stored in the macOS Keychain, in items that only Isodev reads without macOS asking you, or on Linux in files only you can read in `~/.config/isodev/secrets/`. Enter them with the `set-token`, `import-key` and `login` commands.",
+		"Run the proxy with `serve`, or `install` it to start when you log in, and set `egress_proxy.enabled: true` so that new containers use it. Setup guide: "+docsURL+"egress-proxy/",
+	)
+
+	egressServeLong = paragraphs(
+		"Run the egress proxy in the foreground, listening on `egress_proxy.listen`. It logs each request that it adds credentials to, without headers or query strings, to stderr.",
+		"Containers send HTTPS connections to it as their proxy. A connection to a host with a stored credential is decrypted with a certificate from the proxy's CA, gets the credential, and is forwarded over a new, verified TLS connection. Other connections are tunnelled unread, except to the host's own loopback and link-local addresses, which are refused. Credentials stored, replaced or deleted while it runs take effect within seconds.",
+		"The first run creates the CA. Requests to its own address serve `/ca.crt`, `/ssh/public-key`, `/ssh/sign`, `/codex/auth.json` and `/credential-helpers/NAME` for scripts in containers. Every request, proxied or not, must carry a container's token; see `isodev egress-proxy auth`.",
+	)
+
+	egressInstallLong = paragraphs(
+		"Install the egress proxy as a service of your user that starts when you log in and restarts if it stops, and start it now: a launchd agent in `~/Library/LaunchAgents` on macOS, logging to `~/Library/Logs/isodev/egress-proxy.log`, or a systemd user unit on Linux.",
+		"The service runs this `isodev` binary from its current path, so run `install` again if the binary moves. Running it again also restarts the proxy.",
+	)
+
+	egressUninstallLong = "Stop the egress proxy service and remove its definition. Stored credentials stay; delete them with the `delete-token`, `delete-key` and `logout` commands."
+
+	egressGitHubLong = paragraphs(
+		"The proxy adds the token to requests to `github.com`, `gist.github.com`, `api.github.com` and `uploads.github.com`, replacing any `Authorization` header from the container. `gh` and Git over HTTPS then work in containers without a token.",
+		"`gh` refuses to run without a token of its own, so set `GH_TOKEN` in the container to any placeholder value.",
+	)
+
+	egressClaudeLong = paragraphs(
+		"The proxy adds the token from `claude setup-token`, which uses your Claude subscription, to requests to `api.anthropic.com`, replacing any `Authorization` header and removing `X-Api-Key`.",
+		"Claude Code only sends subscription requests when it has an OAuth token, so set `CLAUDE_CODE_OAUTH_TOKEN` in the container to any placeholder value.",
+	)
+
+	egressCodexLong = paragraphs(
+		"A ChatGPT subscription login for Codex is not one token but a set: an access token, an ID token, and a refresh token that changes every time it is used. `login` signs in and stores the set. The proxy refreshes it, and adds the access token and account to requests to `chatgpt.com`.",
+		"Containers get an `auth.json` with the same account but tokens that authenticate nothing, from the proxy's `/codex/auth.json` endpoint. When Codex in a container refreshes them, the proxy answers the request itself.",
+	)
+
+	egressCodexLoginLong = paragraphs(
+		"Log in to ChatGPT the way `codex login` does, and store the login, replacing an earlier one. Isodev prints the login URL, opens it in your browser, and listens on `localhost:1455`, the address registered for Codex, until ChatGPT redirects back. It waits up to five minutes. Nothing is written to `~/.codex`, so this login is separate from Codex's own on the host.",
+		"Codex on the host uses the same port to log in, so don't run both at once. When Isodev runs on another machine, forward the port first, for example with `ssh -L 1455:localhost:1455 HOST`, and open the printed URL in your local browser.",
+	)
+
+	egressCodexSetLong = paragraphs(
+		"Read a Codex `auth.json` with a ChatGPT login from standard input and store it, replacing an earlier one. Prefer `login`; this is for a login made elsewhere.",
+		"Don't pass the `auth.json` that Codex on the host uses. A refresh token works once, so whichever of the two refreshed second would be logged out. Log in to a separate directory, store the result, and delete it: `CODEX_HOME=$(mktemp -d) codex login`, then pass that directory's `auth.json` to this command.",
+	)
+
+	egressCALong = paragraphs(
+		"To add credentials, the proxy decrypts HTTPS requests to the hosts it has credentials for, and presents certificates signed by its own certificate authority (CA). Containers must trust the CA certificate.",
+		"The CA is limited by name constraints to the hosts of the built-in services and of `egress_proxy.oauth`, so it can't sign certificates for any other site, even if its key leaks. The private key is stored with the other secrets and never written anywhere else.",
+	)
+
+	egressCARotateLong = paragraphs(
+		"Create a new CA and replace the stored one. Do this after adding hosts to `egress_proxy.oauth`, because the CA only covers the hosts configured when it was created, or when the key may have leaked.",
+		"A running proxy switches to the new CA within seconds. Containers that trust the old certificate then reject the proxy's connections until they trust the new one.",
+	)
+
+	egressCAExportLong = "Write the CA certificate in PEM format, creating the CA first if there is none. The certificate is public. Containers can also download it from the running proxy at `$ISODEV_EGRESS_PROXY_URL/ca.crt`."
+
+	egressHelperLong = paragraphs(
+		"Some credentials can't stay on the host: a token that a build inside the container needs, for example, where the proxy and its CA don't reach. A credential helper in `egress_proxy.credential_helpers` is a host command that prints such a credential. A container asks the proxy for it by name, with `POST $ISODEV_EGRESS_PROXY_URL/credential-helpers/NAME`, and gets the command's output.",
+		"By default, each request opens a dialog on the host that names the helper and the workspace, with Deny, Allow Once and Always Allow. Always Allow applies to that workspace and helper until the proxy restarts. After Deny, or two minutes without an answer, requests are refused for a minute without another dialog. With `approval: always` there is no dialog, which is the only mode on Linux.",
+		"A released credential can be read and copied by everything in the container, so make the command print one that is short-lived and limited.",
+	)
+
+	egressHelperCheckLong = "Run the command of the helper `NAME` from `egress_proxy.credential_helpers` as the proxy would, and report whether it works, without printing the credential. Use it to test a helper's command and environment. The proxy runs as a service with a minimal `PATH`, so a command that works here by name may still need an absolute path."
+
+	egressAuthLong = paragraphs(
+		"The proxy only serves containers that Isodev created. When `egress_proxy.enabled` is set, `isodev up` gives each new container a token of its own, in the proxy URLs in its environment, and the proxy refuses every request without a valid one. Its log names the container behind each request.",
+		"A token is derived from the container's name and a key that is stored with the other secrets, so there is nothing to manage per container. Tokens can be read by anything that can inspect the container, such as programs on the host with access to Docker.",
+	)
+
+	egressAuthRotateLong = "Replace the key that container tokens are derived from. The tokens of all existing containers stop working within seconds, for example after a container's environment leaked. Recreate the containers to give them new tokens."
+
+	egressSSHLong = paragraphs(
+		"The proxy signs Git commits and tags with an SSH key that containers never see. It only makes signatures in the `git` namespace of the SSH signature format, which can't be used to log in to a server or to push.",
+		"In a container, set `gpg.format` to `ssh` and `gpg.ssh.program` to a script that posts the data to the proxy's `/ssh/sign` endpoint; the setup guide has one.",
+	)
+
+	egressSSHImportLong = "Read the private key at `PATH`, in OpenSSH or PEM format, and store it for signing, replacing an earlier one. Ed25519, ECDSA and RSA keys are supported. If the key has a passphrase, you are asked for it, and the key is stored without one, protected by the Keychain or file permissions instead. The file at `PATH` is left as it is. Use a key that is only for signing."
+
+	egressOAuthLong = "Each service in `egress_proxy.oauth` names an issuer, a client and the hosts whose requests get its access token. Log in once; the proxy then refreshes the access token with the refresh token."
+
+	egressOAuthLoginLong = paragraphs(
+		"Log in to the service `NAME` from `egress_proxy.oauth` with the authorization code flow and PKCE. Isodev prints the login URL, opens it in your browser, and listens on the service's `redirect_url` until the issuer redirects back, then stores the tokens. It waits up to five minutes.",
+		"When Isodev runs on another machine, forward the redirect port to it first, for example with `ssh -L 9876:localhost:9876 HOST`, and open the printed URL in your local browser.",
+	)
 )

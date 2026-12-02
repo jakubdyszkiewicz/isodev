@@ -18,3 +18,6 @@ func ConfigFile() string { return filepath.Join(ConfigDir(), "config.yaml") }
 
 // StateDir holds workspace records, locks and the Paseo probe workspace.
 func StateDir() string { return filepath.Join(Home, ".local", "state", "isodev") }
+
+// SecretsDir holds the egress proxy's secrets on systems without a keychain.
+func SecretsDir() string { return filepath.Join(ConfigDir(), "secrets") }

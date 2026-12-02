@@ -64,6 +64,12 @@ func reflectSchema() (*jsonschema.Schema, error) {
 	setDefault(s, "image", config.DefaultImage)
 	setDefault(s, "command", config.DefaultCommand())
 	setDefault(definition(s, s.Properties.Value("build")), "dockerfile", config.DefaultDockerfile)
+	egress := definition(s, s.Properties.Value("egress_proxy"))
+	setDefault(egress, "listen", config.DefaultEgressProxyListen)
+	inject := definition(s, definition(s, egress.Properties.Value("oauth").AdditionalProperties).Properties.Value("inject"))
+	setDefault(inject, "header", config.DefaultInjectHeader)
+	setDefault(inject, "format", config.DefaultInjectFormat)
+	setDefault(definition(s, egress.Properties.Value("credential_helpers").AdditionalProperties), "approval", config.ApprovalPrompt)
 	return s, nil
 }
 
@@ -121,6 +127,8 @@ func writeFields(b *strings.Builder, root, s *jsonschema.Schema, prefix string) 
 		fmt.Fprintf(b, "### `%s`\n\n%s\n\n%s\n\n", name, strings.Join(facts, " · "), oneLine(p.Description))
 		if items := definition(root, p.Items); p.Type == "array" && items != nil && items.Properties != nil {
 			writeFields(b, root, items, name+"[].")
+		} else if entries := definition(root, p.AdditionalProperties); p.Type == "object" && entries != nil && entries.Properties != nil {
+			writeFields(b, root, entries, name+".NAME.")
 		} else if d := definition(root, p); d.Properties != nil {
 			writeFields(b, root, d, name+".")
 		}
@@ -147,6 +155,9 @@ func typeName(root, p *jsonschema.Schema) string {
 	case "object":
 		if p.AdditionalProperties != nil && p.AdditionalProperties.Type != "" {
 			return "map of " + p.AdditionalProperties.Type + "s"
+		}
+		if entries := definition(root, p.AdditionalProperties); entries != nil && entries.Properties != nil {
+			return "map of objects"
 		}
 	}
 	return p.Type

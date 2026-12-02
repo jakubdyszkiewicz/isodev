@@ -6,10 +6,14 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -55,6 +59,109 @@ type Config struct {
 	Lifecycle Lifecycle `yaml:"lifecycle" json:"lifecycle"`
 	// How Isodev handles a workspace that is a linked Git worktree. A worktree's `.git` file points into the main repository's Git directory, which the container doesn't have unless Isodev provides it.
 	GitWorktree GitWorktree `yaml:"git_worktree" json:"git_worktree"`
+	// The optional egress proxy, a host process started with `isodev egress-proxy serve` that adds credentials to requests from containers, so the containers don't hold them. See [Egress proxy](../egress-proxy).
+	EgressProxy EgressProxy `yaml:"egress_proxy" json:"egress_proxy"`
+}
+
+// DefaultEgressProxyListen is the address the egress proxy listens on when
+// egress_proxy.listen is not set.
+const DefaultEgressProxyListen = "127.0.0.1:9870"
+
+// EgressProxyHost is the name containers reach the host's egress proxy by.
+const EgressProxyHost = "host.docker.internal"
+
+// Defaults for egress_proxy.oauth.NAME.inject.
+const (
+	DefaultInjectHeader = "Authorization"
+	DefaultInjectFormat = "Bearer {token}"
+)
+
+// EgressProxyServiceHosts lists the hosts of the proxy's built-in services.
+// OAuth services can't claim them.
+func EgressProxyServiceHosts() map[string][]string {
+	return map[string][]string{
+		"github": {"github.com", "gist.github.com", "api.github.com", "uploads.github.com"},
+		"claude": {"api.anthropic.com"},
+		"codex":  {"chatgpt.com", "auth.openai.com"},
+	}
+}
+
+// EgressProxy configures the egress proxy and whether containers use it.
+type EgressProxy struct {
+	// Send HTTPS requests from new containers through the egress proxy: Isodev sets `HTTPS_PROXY`, `NO_PROXY` and `ISODEV_EGRESS_PROXY_URL` in the container and makes `host.docker.internal` resolve to the host. The URLs carry a token that identifies the container to the proxy, which refuses requests without one. Variables you set in `environment` win. The proxy must be running, and the container must trust its CA certificate.
+	Enabled bool `yaml:"enabled" json:"enabled"`
+	// Address the proxy listens on. Containers connect to its port on `host.docker.internal`. With Docker Desktop and OrbStack on macOS that reaches `127.0.0.1` on the host. With Docker Engine on Linux, listen on the Docker bridge address instead, usually `172.17.0.1:9870`. The proxy only serves containers that Isodev created, which authenticate with a token; still, don't listen on an address that other machines reach.
+	Listen string `yaml:"listen" json:"listen"`
+	// OAuth services, by name. For each, `isodev egress-proxy oauth login NAME` signs you in with the authorization code flow and PKCE, and the proxy adds the access token to requests to the service's hosts, refreshing it when it expires. Names use lowercase letters, digits and `-`.
+	OAuth map[string]OAuthService `yaml:"oauth" json:"oauth"`
+	// Credential helpers, by name: host commands whose output a container can ask the proxy for, for a credential that must be in the container itself because the proxy can't add it to requests. Unlike the proxy's other credentials, a released one can be read and copied by everything in the container, so make the command print something short-lived and narrow. Names use lowercase letters, digits and `-`.
+	CredentialHelpers map[string]CredentialHelper `yaml:"credential_helpers" json:"credential_helpers"`
+}
+
+// Approval modes of a credential helper.
+const (
+	ApprovalPrompt = "prompt"
+	ApprovalAlways = "always"
+)
+
+// CredentialHelper is a host command whose output containers can request.
+type CredentialHelper struct {
+	// Command and arguments that print the credential on standard output. It runs on the host as the proxy's user, without a shell, and containers can't add to or change its arguments. Use an absolute path, or set `PATH` in `environment`: as a service, the proxy has a minimal `PATH`.
+	Command []string `yaml:"command" json:"command" jsonschema:"required"`
+	// Environment variables for the command, added to the proxy's own, such as `AWS_PROFILE`.
+	Environment map[string]string `yaml:"environment" json:"environment"`
+	// `prompt` asks you on the host each time a container requests the credential, with a dialog that offers Deny, Allow Once and Always Allow; Always Allow lasts for that workspace until the proxy restarts. `always` releases it to every Isodev container without asking. Prompts need macOS; on Linux, requests to a `prompt` helper are refused, so set `always`.
+	Approval string `yaml:"approval" json:"approval" jsonschema:"enum=prompt,enum=always"`
+	// How long the proxy reuses the command's output instead of running it again, as a duration such as `10m`. Approval is still checked for each request. Keep it shorter than the credential's lifetime. When unset, the command runs for every request.
+	Cache string `yaml:"cache" json:"cache"`
+}
+
+// CacheDuration is Cache as a duration.
+func (h CredentialHelper) CacheDuration() time.Duration {
+	d, _ := time.ParseDuration(h.Cache)
+	return d
+}
+
+// ContainerURL is the proxy's URL as containers reach it, without credentials.
+func (e EgressProxy) ContainerURL() string { return e.containerURL(nil) }
+
+// ContainerURLFor is the proxy's URL for the container called name, with the
+// token that authenticates it.
+func (e EgressProxy) ContainerURLFor(name, token string) string {
+	return e.containerURL(url.UserPassword(name, token))
+}
+
+func (e EgressProxy) containerURL(user *url.Userinfo) string {
+	_, port, _ := net.SplitHostPort(e.Listen)
+	return (&url.URL{Scheme: "http", User: user, Host: net.JoinHostPort(EgressProxyHost, port)}).String()
+}
+
+// OAuthService is a service whose requests get an OAuth access token.
+type OAuthService struct {
+	// Hosts whose HTTPS requests get the token, such as `ai-gateway.example.com`. Each host belongs to one service. After changing hosts, replace the CA with `isodev egress-proxy ca rotate`, because the CA is limited to the proxied hosts.
+	Hosts []string `yaml:"hosts" json:"hosts" jsonschema:"required"`
+	// Issuer URL. Its endpoints are discovered from `/.well-known/openid-configuration`, or `/.well-known/oauth-authorization-server`.
+	Issuer string `yaml:"issuer" json:"issuer" jsonschema:"required"`
+	// Client ID of a public client: no client secret is used.
+	ClientID string `yaml:"client_id" json:"client_id" jsonschema:"required"`
+	// Audience requested for the access token, for issuers that take an `audience` parameter.
+	Audience string `yaml:"audience" json:"audience"`
+	// Space-separated scopes to request. Include the scope your issuer needs for refresh tokens, usually `offline_access`; without a refresh token you log in again when the access token expires.
+	Scope string `yaml:"scope" json:"scope"`
+	// Redirect URL registered with the issuer, such as `http://localhost:9876/callback`. It must be an `http` URL on `localhost` or `127.0.0.1` with a port: `oauth login` listens there until the login completes.
+	RedirectURL string `yaml:"redirect_url" json:"redirect_url" jsonschema:"required"`
+	// How the token is added to requests.
+	Inject Inject `yaml:"inject" json:"inject"`
+}
+
+// Inject describes how a token is added to a request.
+type Inject struct {
+	// Header that carries the token. A header of the same name sent by the container is replaced.
+	Header string `yaml:"header" json:"header"`
+	// Header value, where `{token}` is replaced with the access token.
+	Format string `yaml:"format" json:"format"`
+	// Headers removed from the request, such as a placeholder `X-Api-Key` that the client insists on sending.
+	Remove []string `yaml:"remove" json:"remove"`
 }
 
 // Git worktree modes.
@@ -188,6 +295,9 @@ func Load() (Config, error) {
 	default:
 		return cfg, fmt.Errorf("git_worktree.mode: unknown mode %q; use %s, %s or %s", cfg.GitWorktree.Mode, GitWorktreeNone, GitWorktreeMountCommonDir, GitWorktreeReplace)
 	}
+	if err := cfg.EgressProxy.validate(); err != nil {
+		return cfg, fmt.Errorf("egress_proxy.%w", err)
+	}
 	base := filepath.Dir(path)
 	if cfg.Build != nil {
 		cfg.Build.Context, err = expandPath(cfg.Build.Context, base)
@@ -251,6 +361,113 @@ func Load() (Config, error) {
 	}
 	return cfg, nil
 }
+
+var (
+	oauthName   = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
+	hostName    = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]([a-z0-9-]*[a-z0-9])?$`)
+	headerToken = regexp.MustCompile("^[A-Za-z0-9!#$%&'*+.^_`|~-]+$")
+)
+
+// validate applies defaults to the egress proxy configuration and checks it.
+// Errors name fields relative to egress_proxy.
+func (e *EgressProxy) validate() error {
+	if e.Listen == "" {
+		e.Listen = DefaultEgressProxyListen
+	}
+	host, port, err := net.SplitHostPort(e.Listen)
+	if err != nil || host == "" || net.ParseIP(host) == nil {
+		return fmt.Errorf("listen: %q must be an IP address and a port, such as %s", e.Listen, DefaultEgressProxyListen)
+	}
+	if n, err := net.LookupPort("tcp", port); err != nil || n == 0 {
+		return fmt.Errorf("listen: invalid port %q", port)
+	}
+	owner := map[string]string{}
+	for service, hosts := range EgressProxyServiceHosts() {
+		for _, h := range hosts {
+			owner[h] = "the built-in " + service + " service"
+		}
+	}
+	names := make([]string, 0, len(e.OAuth))
+	for name := range e.OAuth {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		s := e.OAuth[name]
+		field := "oauth." + name
+		if !oauthName.MatchString(name) {
+			return fmt.Errorf("oauth: invalid service name %q; use lowercase letters, digits and -", name)
+		}
+		if len(s.Hosts) == 0 {
+			return fmt.Errorf("%s.hosts: at least one host is required", field)
+		}
+		for _, h := range s.Hosts {
+			if !hostName.MatchString(h) {
+				return fmt.Errorf("%s.hosts: %q must be a lowercase host name without a scheme, port or wildcard", field, h)
+			}
+			if other, taken := owner[h]; taken {
+				return fmt.Errorf("%s.hosts: %s already belongs to %s", field, h, other)
+			}
+			owner[h] = "oauth." + name
+		}
+		issuer, err := url.Parse(s.Issuer)
+		if err != nil || issuer.Host == "" || issuer.RawQuery != "" || issuer.Fragment != "" || (issuer.Scheme != "https" && (issuer.Scheme != "http" || !isLoopbackHost(issuer.Hostname()))) {
+			return fmt.Errorf("%s.issuer: %q must be an https URL", field, s.Issuer)
+		}
+		if s.ClientID == "" {
+			return fmt.Errorf("%s.client_id is required", field)
+		}
+		redirect, err := url.Parse(s.RedirectURL)
+		if err != nil || redirect.Scheme != "http" || !isLoopbackHost(redirect.Hostname()) || redirect.Port() == "" || redirect.RawQuery != "" || redirect.Fragment != "" {
+			return fmt.Errorf("%s.redirect_url: %q must be an http URL on localhost or 127.0.0.1 with a port, such as http://localhost:9876/callback", field, s.RedirectURL)
+		}
+		if s.Inject.Header == "" {
+			s.Inject.Header = DefaultInjectHeader
+		}
+		if s.Inject.Format == "" {
+			s.Inject.Format = DefaultInjectFormat
+		}
+		if !strings.Contains(s.Inject.Format, "{token}") || strings.ContainsAny(s.Inject.Format, "\r\n\x00") {
+			return fmt.Errorf("%s.inject.format: %q must contain {token}", field, s.Inject.Format)
+		}
+		for _, h := range append([]string{s.Inject.Header}, s.Inject.Remove...) {
+			if !headerToken.MatchString(h) {
+				return fmt.Errorf("%s.inject: invalid header name %q", field, h)
+			}
+		}
+		e.OAuth[name] = s
+	}
+	for name, h := range e.CredentialHelpers {
+		field := "credential_helpers." + name
+		if !oauthName.MatchString(name) {
+			return fmt.Errorf("credential_helpers: invalid helper name %q; use lowercase letters, digits and -", name)
+		}
+		if len(h.Command) == 0 || h.Command[0] == "" {
+			return fmt.Errorf("%s.command is required", field)
+		}
+		for k := range h.Environment {
+			if k == "" || strings.ContainsAny(k, "=\x00") {
+				return fmt.Errorf("%s.environment: invalid variable name %q", field, k)
+			}
+		}
+		switch h.Approval {
+		case "":
+			h.Approval = ApprovalPrompt
+		case ApprovalPrompt, ApprovalAlways:
+		default:
+			return fmt.Errorf("%s.approval: unknown mode %q; use %s or %s", field, h.Approval, ApprovalPrompt, ApprovalAlways)
+		}
+		if h.Cache != "" {
+			if d, err := time.ParseDuration(h.Cache); err != nil || d < 0 {
+				return fmt.Errorf("%s.cache: %q must be a duration such as 10m", field, h.Cache)
+			}
+		}
+		e.CredentialHelpers[name] = h
+	}
+	return nil
+}
+
+func isLoopbackHost(host string) bool { return host == "localhost" || host == "127.0.0.1" }
 
 // volumeName matches the Docker volume names that volumes[].source accepts.
 var volumeName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)

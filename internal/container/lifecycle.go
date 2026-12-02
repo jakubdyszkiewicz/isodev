@@ -145,6 +145,10 @@ func create(r Record, args []string, cfg config.Config, path string) (Record, er
 	if exists("container", "inspect", r.Container) {
 		return fail(fmt.Errorf("container %s already exists without an Isodev record; remove it with: docker rm -f %s", r.Container, r.Container))
 	}
+	args, err = withEgressProxyToken(r, cfg, args)
+	if err != nil {
+		return fail(err)
+	}
 	containerID, err := shell.Run("docker", args...)
 	if err != nil {
 		// Docker can create the container and then fail to start it, for

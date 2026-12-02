@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/jakubdyszkiewicz/isodev/internal/paths"
+	"github.com/jakubdyszkiewicz/isodev/internal/secrets"
 )
 
 // Home points isodev at a new temporary home directory for the test, so
@@ -17,6 +18,10 @@ func Home(t testing.TB) string {
 	paths.Home = t.TempDir()
 	t.Cleanup(func() { paths.Home = old })
 	t.Setenv("ISODEV_IMAGE", "")
+	// Keep tests out of the user's keychain.
+	forced := secrets.ForceFiles
+	secrets.ForceFiles = true
+	t.Cleanup(func() { secrets.ForceFiles = forced })
 	return paths.Home
 }
 

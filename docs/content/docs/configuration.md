@@ -208,6 +208,120 @@ How Isodev handles a workspace that is a linked Git worktree. A worktree's `.git
 
 `none` mounts only the worktree, so Git doesn't work in the container. `mount-common-dir` also mounts the main repository's Git directory, Git's common directory, read-write at its host path, and the workspace at its host path. `replace` replaces the worktree's link with an independent repository before the container is created, and `isodev down` restores it. The mode applies when a container is created, so switch modes with `isodev up --recreate`; a replaced worktree is then restored first if the new mode isn't `replace`. When unset in a worktree, `isodev up` warns and uses `none`, and Paseo and Zed setup fail.
 
+### `egress_proxy`
+
+object
+
+The optional egress proxy, a host process started with `isodev egress-proxy serve` that adds credentials to requests from containers, so the containers don't hold them. See [Egress proxy](../egress-proxy).
+
+### `egress_proxy.enabled`
+
+boolean
+
+Send HTTPS requests from new containers through the egress proxy: Isodev sets `HTTPS_PROXY`, `NO_PROXY` and `ISODEV_EGRESS_PROXY_URL` in the container and makes `host.docker.internal` resolve to the host. The URLs carry a token that identifies the container to the proxy, which refuses requests without one. Variables you set in `environment` win. The proxy must be running, and the container must trust its CA certificate.
+
+### `egress_proxy.listen`
+
+string · default `127.0.0.1:9870`
+
+Address the proxy listens on. Containers connect to its port on `host.docker.internal`. With Docker Desktop and OrbStack on macOS that reaches `127.0.0.1` on the host. With Docker Engine on Linux, listen on the Docker bridge address instead, usually `172.17.0.1:9870`. The proxy only serves containers that Isodev created, which authenticate with a token; still, don't listen on an address that other machines reach.
+
+### `egress_proxy.oauth`
+
+map of objects
+
+OAuth services, by name. For each, `isodev egress-proxy oauth login NAME` signs you in with the authorization code flow and PKCE, and the proxy adds the access token to requests to the service's hosts, refreshing it when it expires. Names use lowercase letters, digits and `-`.
+
+### `egress_proxy.oauth.NAME.hosts`
+
+list of strings · required
+
+Hosts whose HTTPS requests get the token, such as `ai-gateway.example.com`. Each host belongs to one service. After changing hosts, replace the CA with `isodev egress-proxy ca rotate`, because the CA is limited to the proxied hosts.
+
+### `egress_proxy.oauth.NAME.issuer`
+
+string · required
+
+Issuer URL. Its endpoints are discovered from `/.well-known/openid-configuration`, or `/.well-known/oauth-authorization-server`.
+
+### `egress_proxy.oauth.NAME.client_id`
+
+string · required
+
+Client ID of a public client: no client secret is used.
+
+### `egress_proxy.oauth.NAME.audience`
+
+string
+
+Audience requested for the access token, for issuers that take an `audience` parameter.
+
+### `egress_proxy.oauth.NAME.scope`
+
+string
+
+Space-separated scopes to request. Include the scope your issuer needs for refresh tokens, usually `offline_access`; without a refresh token you log in again when the access token expires.
+
+### `egress_proxy.oauth.NAME.redirect_url`
+
+string · required
+
+Redirect URL registered with the issuer, such as `http://localhost:9876/callback`. It must be an `http` URL on `localhost` or `127.0.0.1` with a port: `oauth login` listens there until the login completes.
+
+### `egress_proxy.oauth.NAME.inject`
+
+object
+
+How the token is added to requests.
+
+### `egress_proxy.oauth.NAME.inject.header`
+
+string · default `Authorization`
+
+Header that carries the token. A header of the same name sent by the container is replaced.
+
+### `egress_proxy.oauth.NAME.inject.format`
+
+string · default `Bearer {token}`
+
+Header value, where `{token}` is replaced with the access token.
+
+### `egress_proxy.oauth.NAME.inject.remove`
+
+list of strings
+
+Headers removed from the request, such as a placeholder `X-Api-Key` that the client insists on sending.
+
+### `egress_proxy.credential_helpers`
+
+map of objects
+
+Credential helpers, by name: host commands whose output a container can ask the proxy for, for a credential that must be in the container itself because the proxy can't add it to requests. Unlike the proxy's other credentials, a released one can be read and copied by everything in the container, so make the command print something short-lived and narrow. Names use lowercase letters, digits and `-`.
+
+### `egress_proxy.credential_helpers.NAME.command`
+
+list of strings · required
+
+Command and arguments that print the credential on standard output. It runs on the host as the proxy's user, without a shell, and containers can't add to or change its arguments. Use an absolute path, or set `PATH` in `environment`: as a service, the proxy has a minimal `PATH`.
+
+### `egress_proxy.credential_helpers.NAME.environment`
+
+map of strings
+
+Environment variables for the command, added to the proxy's own, such as `AWS_PROFILE`.
+
+### `egress_proxy.credential_helpers.NAME.approval`
+
+`prompt` or `always` · default `prompt`
+
+`prompt` asks you on the host each time a container requests the credential, with a dialog that offers Deny, Allow Once and Always Allow; Always Allow lasts for that workspace until the proxy restarts. `always` releases it to every Isodev container without asking. Prompts need macOS; on Linux, requests to a `prompt` helper are refused, so set `always`.
+
+### `egress_proxy.credential_helpers.NAME.cache`
+
+string
+
+How long the proxy reuses the command's output instead of running it again, as a duration such as `10m`. Approval is still checked for each request. Keep it shorter than the credential's lifetime. When unset, the command runs for every request.
+
 <!-- END GENERATED REFERENCE -->
 
 ## Applying changes

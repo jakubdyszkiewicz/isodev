@@ -28,6 +28,19 @@ type Record struct {
 	ContainerID        string `json:"containerId,omitempty"`
 }
 
+// WorkspaceOf returns the workspace directory of the Isodev container called
+// name, if it has a record.
+func WorkspaceOf(name string) (string, bool) {
+	if name != filepath.Base(name) {
+		return "", false
+	}
+	var r Record
+	if err := fsutil.ReadJSON(filepath.Join(paths.StateDir(), "workspaces", name+".json"), &r); err != nil || r.Container != name {
+		return "", false
+	}
+	return r.Cwd, true
+}
+
 // Info describes a container in `isodev ls` and `isodev ps` output.
 type Info struct {
 	Workspace string `json:"workspace"`

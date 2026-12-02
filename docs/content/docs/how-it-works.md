@@ -1,6 +1,6 @@
 ---
 title: How it works
-weight: 9
+weight: 10
 ---
 
 ## Containers and networks

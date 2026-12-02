@@ -8,8 +8,10 @@ import (
 	"testing"
 
 	"github.com/jakubdyszkiewicz/isodev/internal/config"
+	"github.com/jakubdyszkiewicz/isodev/internal/egressproxy"
 	"github.com/jakubdyszkiewicz/isodev/internal/fsutil"
 	"github.com/jakubdyszkiewicz/isodev/internal/paths"
+	"github.com/jakubdyszkiewicz/isodev/internal/secrets"
 	"github.com/jakubdyszkiewicz/isodev/internal/shell"
 	"github.com/jakubdyszkiewicz/isodev/internal/testutil"
 )
@@ -183,5 +185,48 @@ func TestFindForPathFindsNearestAncestor(t *testing.T) {
 	}
 	if _, err := Lookup(child); !os.IsNotExist(err) {
 		t.Fatalf("Lookup of a nested path: %v", err)
+	}
+}
+
+func TestRunArgsEgressProxy(t *testing.T) {
+	r := Record{Cwd: "/tmp/ws", WorkspaceFolder: "/workspaces/ws", Container: "worker", Network: "net"}
+	load := func(content string) string {
+		t.Helper()
+		testutil.Config(t, content)
+		cfg, err := config.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		args, err := runArgs(r, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(args, " ")
+	}
+	if got := load("image: test:latest\negress_proxy:\n  listen: 172.17.0.1:9000\n"); strings.Contains(got, "PROXY") || strings.Contains(got, "--add-host") {
+		t.Fatalf("a disabled proxy changed the container: %s", got)
+	}
+	got := load("image: test:latest\negress_proxy:\n  enabled: true\n  listen: 172.17.0.1:9000\n")
+	for _, want := range []string{
+		"--env HTTPS_PROXY=http://worker:EGRESS-PROXY-TOKEN@host.docker.internal:9000", "--env https_proxy=http://worker:EGRESS-PROXY-TOKEN@host.docker.internal:9000",
+		"--env NO_PROXY=localhost,127.0.0.1,::1,host.docker.internal", "--env no_proxy=localhost,",
+		"--env ISODEV_EGRESS_PROXY_URL=http://worker:EGRESS-PROXY-TOKEN@host.docker.internal:9000", "--add-host host.docker.internal:host-gateway",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in: %s", want, got)
+		}
+	}
+	// Creating the container replaces the placeholder with the container's
+	// token, which the proxy derives the same way.
+	cfg, _ := config.Load()
+	args, err := withEgressProxyToken(r, cfg, []string{"--env", "HTTPS_PROXY=http://worker:" + egressProxyTokenPlaceholder + "@host"})
+	want, _ := egressproxy.ContainerToken(secrets.Open(), "worker")
+	if err != nil || want == "" || args[1] != "HTTPS_PROXY=http://worker:"+want+"@host" {
+		t.Errorf("withEgressProxyToken = %v, %v", args, err)
+	}
+	// A variable from environment wins, in either spelling.
+	got = load("image: test:latest\nenvironment:\n  https_proxy: http://mine:1\negress_proxy:\n  enabled: true\n")
+	if strings.Contains(got, "HTTPS_PROXY=") || !strings.Contains(got, "--env https_proxy=http://mine:1") || !strings.Contains(got, "ISODEV_EGRESS_PROXY_URL=http://worker:EGRESS-PROXY-TOKEN@host.docker.internal:9870") {
+		t.Errorf("the user's proxy was overridden: %s", got)
 	}
 }

@@ -172,3 +172,78 @@ func TestLoadVolumes(t *testing.T) {
 		t.Fatalf("volumes = %+v", cfg.Volumes)
 	}
 }
+
+func TestLoadEgressProxy(t *testing.T) {
+	testutil.Config(t, `egress_proxy:
+  enabled: true
+  oauth:
+    kong-ai:
+      hosts: [ai-gateway.example.com]
+      issuer: https://login.example.com/oauth2/v2.0
+      client_id: xyz
+      audience: api://asdf
+      scope: scope1 scope2
+      redirect_url: http://localhost:9876/callback
+      inject:
+        remove: [X-Api-Key]
+`)
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := cfg.EgressProxy
+	if !e.Enabled || e.Listen != DefaultEgressProxyListen || e.ContainerURL() != "http://host.docker.internal:9870" {
+		t.Errorf("egress proxy = %+v, container URL %s", e, e.ContainerURL())
+	}
+	if inject := e.OAuth["kong-ai"].Inject; inject.Header != "Authorization" || inject.Format != "Bearer {token}" {
+		t.Errorf("inject defaults = %+v", inject)
+	}
+
+	testutil.Config(t, "image: test:latest\n")
+	if cfg, err = Load(); err != nil || cfg.EgressProxy.Enabled || cfg.EgressProxy.Listen != DefaultEgressProxyListen {
+		t.Errorf("without the section: %+v, %v", cfg.EgressProxy, err)
+	}
+}
+
+func TestLoadRejectsInvalidEgressProxy(t *testing.T) {
+	service := func(lines ...string) string {
+		fields := map[string]string{"hosts": "[gateway.example.com]", "issuer": "https://login.example.com", "client_id": "xyz", "redirect_url": "http://localhost:9876/callback"}
+		order := []string{"hosts", "issuer", "client_id", "redirect_url"}
+		for _, line := range lines {
+			k, v, _ := strings.Cut(line, ": ")
+			if _, known := fields[k]; !known {
+				order = append(order, k)
+			}
+			fields[k] = v
+		}
+		out := "egress_proxy:\n  oauth:\n    svc:\n"
+		for _, k := range order {
+			out += "      " + k + ": " + fields[k] + "\n"
+		}
+		return out
+	}
+	for name, tc := range map[string]struct{ config, want string }{
+		"listen name":      {"egress_proxy:\n  listen: localhost:9870\n", "listen"},
+		"listen no port":   {"egress_proxy:\n  listen: 127.0.0.1\n", "listen"},
+		"service name":     {strings.Replace(service(), "svc:", "My_Service:", 1), "invalid service name"},
+		"no hosts":         {service("hosts: []"), "at least one host"},
+		"host with scheme": {service("hosts: [https://gateway.example.com]"), "host name"},
+		"wildcard host":    {service(`hosts: ["*.example.com"]`), "host name"},
+		"built-in host":    {service("hosts: [api.github.com]"), "built-in github service"},
+		"http issuer":      {service("issuer: http://login.example.com"), "https URL"},
+		"no client":        {service(`client_id: ""`), "client_id is required"},
+		"remote redirect":  {service("redirect_url: http://example.com:9876/callback"), "redirect_url"},
+		"redirect no port": {service("redirect_url: http://localhost/callback"), "redirect_url"},
+		"format no token":  {service("inject: {format: Bearer}"), "{token}"},
+		"bad header":       {service(`inject: {header: "X Bad"}`), "invalid header name"},
+		"unknown field":    {service("client_secret: nope"), "client_secret"},
+		"duplicate host":   {service() + "    other:\n      hosts: [gateway.example.com]\n      issuer: https://login.example.com\n      client_id: xyz\n      redirect_url: http://localhost:9877/callback\n", "already belongs to oauth.other"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			testutil.Config(t, tc.config)
+			if _, err := Load(); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v, want it to mention %q", err, tc.want)
+			}
+		})
+	}
+}
