@@ -177,7 +177,7 @@ func TestLoadEgressProxy(t *testing.T) {
 	testutil.Config(t, `egress_proxy:
   enabled: true
   oauth:
-    kong-ai:
+    ai-gateway:
       hosts: [ai-gateway.example.com]
       issuer: https://login.example.com/oauth2/v2.0
       client_id: xyz
@@ -195,7 +195,7 @@ func TestLoadEgressProxy(t *testing.T) {
 	if !e.Enabled || e.Listen != DefaultEgressProxyListen || e.ContainerURL() != "http://host.docker.internal:9870" {
 		t.Errorf("egress proxy = %+v, container URL %s", e, e.ContainerURL())
 	}
-	if inject := e.OAuth["kong-ai"].Inject; inject.Header != "Authorization" || inject.Format != "Bearer {token}" {
+	if inject := e.OAuth["ai-gateway"].Inject; inject.Header != "Authorization" || inject.Format != "Bearer {token}" {
 		t.Errorf("inject defaults = %+v", inject)
 	}
 

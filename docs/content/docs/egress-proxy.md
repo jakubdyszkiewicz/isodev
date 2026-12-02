@@ -164,7 +164,7 @@ For a service that takes an OAuth access token, describe it in `egress_proxy.oau
 egress_proxy:
   enabled: true
   oauth:
-    kong-ai:
+    ai-gateway:
       hosts: [ai-gateway.example.com]
       issuer: https://login.example.com
       client_id: xyz
@@ -181,7 +181,7 @@ Then log in:
 
 ```sh
 isodev egress-proxy ca rotate           # The CA must cover the new hosts
-isodev egress-proxy oauth login kong-ai
+isodev egress-proxy oauth login ai-gateway
 isodev egress-proxy oauth status
 isodev up --recreate
 ```
