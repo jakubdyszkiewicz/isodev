@@ -14,6 +14,7 @@ mise run docs:build                 # Build the documentation site into docs/pub
 mise run snapshot                   # Build release archives for all platforms into dist/
 ISODEV_DOCKER_TEST=1 go test ./...  # Include Docker integration tests
 ISODEV_EXAMPLES_TEST=1 go test ./internal/config/  # Build every example image
+ISODEV_KEYCHAIN_TEST=1 go test ./internal/secrets/ # Store and delete a test item in the macOS Keychain
 ```
 
 ## Code layout
@@ -26,6 +27,8 @@ ISODEV_EXAMPLES_TEST=1 go test ./internal/config/  # Build every example image
 | `internal/workspace` | `up` and `down` for the CLI and integrations: `git_worktree.mode` plus the container |
 | `internal/integration/gitworktree` | Detecting linked worktrees, and replacing and restoring their links |
 | `internal/integration/paseo`, `…/zed` | Paseo hooks and providers; Zed tasks, settings and the ACP bridge |
+| `internal/egressproxy` | The egress proxy: its CA, intercepting and tunnelling connections, credential injection, OAuth logins, SSH signatures, and the launchd or systemd service |
+| `internal/secrets` | Storing the proxy's credentials in the macOS Keychain, or in files on other systems |
 | `internal/paths`, `shell`, `fsutil` | Home and state directories, running commands, file helpers |
 | `internal/testutil` | Isolates tests in a temporary home directory |
 

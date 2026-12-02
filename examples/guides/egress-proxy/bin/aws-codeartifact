@@ -1,0 +1,17 @@
+#!/bin/sh
+# An `aws` for containers without AWS credentials. It answers
+#   aws codeartifact get-authorization-token ...
+# with the token from the "codeartifact" credential helper, as plain text,
+# whatever the other arguments are, and passes everything else to the real
+# aws if there is one. Mount it as /usr/local/bin/aws.
+set -eu
+if [ "${1:-}" = "codeartifact" ] && [ "${2:-}" = "get-authorization-token" ]; then
+  exec isodev-credential codeartifact
+fi
+for real in /usr/bin/aws /root/.local/share/mise/shims/aws; do
+  if [ -x "$real" ]; then
+    exec "$real" "$@"
+  fi
+done
+echo "aws: only 'codeartifact get-authorization-token' is available in this container" >&2
+exit 1

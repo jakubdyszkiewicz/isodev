@@ -6,10 +6,14 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -55,6 +59,238 @@ type Config struct {
 	Lifecycle Lifecycle `yaml:"lifecycle" json:"lifecycle"`
 	// How Isodev handles a workspace that is a linked Git worktree. A worktree's `.git` file points into the main repository's Git directory, which the container doesn't have unless Isodev provides it.
 	GitWorktree GitWorktree `yaml:"git_worktree" json:"git_worktree"`
+	// The optional egress proxy, a host process started with `isodev egress-proxy serve` that adds credentials to requests from containers, so the containers don't hold them. See [Egress proxy](../egress-proxy).
+	EgressProxy EgressProxy `yaml:"egress_proxy" json:"egress_proxy"`
+}
+
+// DefaultEgressProxyListen is the address the egress proxy listens on when
+// egress_proxy.listen is not set, except on Linux hosts with a Docker bridge;
+// see defaultListen.
+const DefaultEgressProxyListen = "127.0.0.1:9870"
+
+// dockerBridgeAddress returns the IPv4 address of the Docker bridge on a
+// Linux host, or "" if there is none. Tests replace it.
+var dockerBridgeAddress = func() string {
+	if runtime.GOOS != "linux" {
+		return ""
+	}
+	iface, err := net.InterfaceByName("docker0")
+	if err != nil {
+		return ""
+	}
+	addrs, err := iface.Addrs()
+	if err != nil {
+		return ""
+	}
+	for _, addr := range addrs {
+		if ipnet, ok := addr.(*net.IPNet); ok && ipnet.IP.To4() != nil {
+			return ipnet.IP.String()
+		}
+	}
+	return ""
+}
+
+// defaultListen is where the proxy listens when listen is not set: the
+// address where containers find the host. With Docker Desktop and OrbStack
+// that is the host's loopback, which they forward host.docker.internal to.
+// With Docker Engine on Linux, containers can't reach the host's loopback,
+// and host.docker.internal is the Docker bridge.
+func defaultListen() string {
+	if bridge := dockerBridgeAddress(); bridge != "" {
+		_, port, _ := net.SplitHostPort(DefaultEgressProxyListen)
+		return net.JoinHostPort(bridge, port)
+	}
+	return DefaultEgressProxyListen
+}
+
+// EgressProxyHost is the name containers reach the host's egress proxy by.
+const EgressProxyHost = "host.docker.internal"
+
+// EgressProxyServiceHosts lists the hosts of the proxy's built-in services.
+// OAuth services can't claim them.
+func EgressProxyServiceHosts() map[string][]string {
+	return map[string][]string{
+		"github": {"github.com", "gist.github.com", "api.github.com", "uploads.github.com"},
+		"claude": {"api.anthropic.com"},
+		"codex":  {"chatgpt.com", "auth.openai.com", "api.openai.com"},
+	}
+}
+
+// EgressProxy configures the egress proxy and whether containers use it.
+type EgressProxy struct {
+	// Send HTTPS requests from new containers through the egress proxy: Isodev sets `HTTPS_PROXY`, `NO_PROXY` and `ISODEV_EGRESS_PROXY_URL` in the container and makes `host.docker.internal` resolve to the host. The URLs carry a token that identifies the container to the proxy, which refuses requests without one. Variables you set in `environment` win. The proxy must be running, and the container must trust its CA certificate.
+	Enabled bool `yaml:"enabled" json:"enabled"`
+	// Address the proxy listens on, as an IP address and a port. Containers connect to its port on `host.docker.internal`. The default is where that name leads: `127.0.0.1:9870` with Docker Desktop and OrbStack on macOS, which forward it to the host's loopback, and port 9870 on the address of the `docker0` bridge, usually `172.17.0.1`, with Docker Engine on Linux. `isodev config show` prints the address in use. The proxy only serves containers that Isodev created, which authenticate with a token; still, don't listen on an address that other machines reach.
+	Listen string `yaml:"listen" json:"listen"`
+	// OAuth services. For each, `isodev egress-proxy oauth login NAME` signs you in with the authorization code flow and PKCE, and the proxy adds the access token to requests to the service's hosts, refreshing it when it expires.
+	OAuth []OAuthService `yaml:"oauth" json:"oauth"`
+	// API keys for other services. Store each key with `isodev egress-proxy api-key set NAME`; `modify_headers` says how the proxy puts it into requests, so a container only needs a placeholder. GitHub, Claude and Codex have commands of their own and can't be listed here.
+	APIKeys []APIKey `yaml:"api_keys" json:"api_keys"`
+	// Credential helpers: host commands whose output a container can ask the proxy for, for a credential that must be in the container itself because the proxy can't add it to requests. Unlike the proxy's other credentials, a released one can be read and copied by everything in the container, so make the command print something short-lived and narrow.
+	CredentialHelpers []CredentialHelper `yaml:"credential_helpers" json:"credential_helpers"`
+}
+
+// APIKey is a service whose requests carry a stored key.
+type APIKey struct {
+	// Name of the service, used in commands. It must be unique in the list. Use lowercase letters, digits and `-`.
+	Name string `yaml:"name" json:"name" jsonschema:"required"`
+	// Hosts whose HTTPS requests get the key, such as `opencode.ai`. Each host belongs to one service. After changing hosts, replace the CA with `isodev egress-proxy ca rotate`.
+	Hosts []string `yaml:"hosts" json:"hosts" jsonschema:"required"`
+	// How the key gets into requests to the hosts.
+	ModifyHeaders ModifyHeaders `yaml:"modify_headers" json:"modify_headers" jsonschema:"required"`
+}
+
+// ModifyHeaders says how a credential gets into a request. In each value,
+// `{token}` stands for the credential.
+type ModifyHeaders struct {
+	// Headers set on every request to the hosts, whether or not the request has them. Use it when the client can't send the header the service wants. Every request to the hosts then carries the credential, also one that asked for none, so use it only for hosts that serve nothing else.
+	Set []HeaderValue `yaml:"set" json:"set"`
+	// Headers replaced only in requests that already have them, whatever their value. The client then chooses how it authenticates, and a request without a credential stays that way. List several when a service takes the credential in different headers, such as `Authorization` for one API and `X-Api-Key` for another.
+	Replace []HeaderValue `yaml:"replace" json:"replace"`
+	// Headers removed from every request, such as a placeholder `X-Api-Key` that the client insists on sending next to a header from `set`.
+	Remove []string `yaml:"remove" json:"remove"`
+}
+
+// HeaderValue is a header and the value it gets.
+type HeaderValue struct {
+	// Header name, such as `Authorization` or `X-Api-Key`.
+	Name string `yaml:"name" json:"name" jsonschema:"required"`
+	// Header value, where `{token}` is replaced with the credential, such as `Bearer {token}`, or `{token}` for the credential alone.
+	Value string `yaml:"value" json:"value" jsonschema:"required"`
+}
+
+// validate checks the rules. Errors name fields relative to field.
+func (m ModifyHeaders) validate(field string) error {
+	if len(m.Set) == 0 && len(m.Replace) == 0 {
+		return fmt.Errorf("%s: list at least one header under set or replace", field)
+	}
+	seen := map[string]string{}
+	claim := func(header, list string) error {
+		if !headerToken.MatchString(header) {
+			return fmt.Errorf("%s.%s: invalid header name %q", field, list, header)
+		}
+		canonical := strings.ToLower(header)
+		if other, taken := seen[canonical]; taken {
+			return fmt.Errorf("%s.%s: header %s is already listed under %s", field, list, header, other)
+		}
+		seen[canonical] = list
+		return nil
+	}
+	for _, l := range []struct {
+		name    string
+		headers []HeaderValue
+	}{{"set", m.Set}, {"replace", m.Replace}} {
+		for i, h := range l.headers {
+			if err := claim(h.Name, l.name); err != nil {
+				return err
+			}
+			if !strings.Contains(h.Value, "{token}") || strings.ContainsAny(h.Value, "\r\n\x00") {
+				return fmt.Errorf("%s.%s[%d].value: %q must contain {token}", field, l.name, i, h.Value)
+			}
+		}
+	}
+	for _, h := range m.Remove {
+		if err := claim(h, "remove"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Approval modes of a credential helper.
+const (
+	ApprovalPrompt = "prompt"
+	ApprovalAlways = "always"
+)
+
+// CredentialHelper is a host command whose output containers can request.
+type CredentialHelper struct {
+	// Name of the helper, which containers ask for it by, used in commands. It must be unique in the list. Use lowercase letters, digits and `-`.
+	Name string `yaml:"name" json:"name" jsonschema:"required"`
+	// Command and arguments that print the credential on standard output. It runs on the host as the proxy's user, without a shell, and containers can't add to or change its arguments. Use an absolute path, or set `PATH` in `environment`: as a service, the proxy has a minimal `PATH`.
+	Command []string `yaml:"command" json:"command" jsonschema:"required"`
+	// Environment variables for the command, added to the proxy's own, such as `AWS_PROFILE`.
+	Environment map[string]string `yaml:"environment" json:"environment"`
+	// `prompt` asks you on the host each time a container requests the credential, with a dialog that offers Deny, Allow Once and Always Allow; Always Allow lasts for that workspace until the proxy restarts. `always` releases it to every Isodev container without asking. Prompts need macOS; on Linux, requests to a `prompt` helper are refused, so set `always`.
+	Approval string `yaml:"approval" json:"approval" jsonschema:"enum=prompt,enum=always"`
+	// How long the proxy reuses the command's output instead of running it again, as a duration such as `10m`. Approval is still checked for each request. Keep it shorter than the credential's lifetime. When unset, the command runs for every request.
+	Cache string `yaml:"cache" json:"cache"`
+}
+
+// CacheDuration is Cache as a duration.
+func (h CredentialHelper) CacheDuration() time.Duration {
+	d, _ := time.ParseDuration(h.Cache)
+	return d
+}
+
+// ContainerURL is the proxy's URL as containers reach it, without credentials.
+func (e EgressProxy) ContainerURL() string { return e.containerURL(nil) }
+
+// ContainerURLFor is the proxy's URL for the container called name, with the
+// token that authenticates it.
+func (e EgressProxy) ContainerURLFor(name, token string) string {
+	return e.containerURL(url.UserPassword(name, token))
+}
+
+func (e EgressProxy) containerURL(user *url.Userinfo) string {
+	_, port, _ := net.SplitHostPort(e.Listen)
+	return (&url.URL{Scheme: "http", User: user, Host: net.JoinHostPort(EgressProxyHost, port)}).String()
+}
+
+// OAuthService returns the OAuth service called name.
+func (e EgressProxy) OAuthService(name string) (OAuthService, bool) {
+	for _, s := range e.OAuth {
+		if s.Name == name {
+			return s, true
+		}
+	}
+	return OAuthService{}, false
+}
+
+// APIKey returns the api_keys service called name.
+func (e EgressProxy) APIKey(name string) (APIKey, bool) {
+	for _, k := range e.APIKeys {
+		if k.Name == name {
+			return k, true
+		}
+	}
+	return APIKey{}, false
+}
+
+// CredentialHelper returns the credential helper called name.
+func (e EgressProxy) CredentialHelper(name string) (CredentialHelper, bool) {
+	for _, h := range e.CredentialHelpers {
+		if h.Name == name {
+			return h, true
+		}
+	}
+	return CredentialHelper{}, false
+}
+
+// OAuthService is a service whose requests get an OAuth access token.
+type OAuthService struct {
+	// Name of the service, used in commands. It must be unique in the list. Use lowercase letters, digits and `-`.
+	Name string `yaml:"name" json:"name" jsonschema:"required"`
+	// Hosts whose HTTPS requests get the token, such as `ai-gateway.example.com`. Each host belongs to one service. After changing hosts, replace the CA with `isodev egress-proxy ca rotate`, because the CA is limited to the proxied hosts and their subdomains.
+	Hosts []string `yaml:"hosts" json:"hosts" jsonschema:"required"`
+	// How `isodev egress-proxy oauth login` signs you in to the service.
+	Login OAuthLogin `yaml:"login" json:"login" jsonschema:"required"`
+	// How the access token gets into requests to the hosts.
+	ModifyHeaders ModifyHeaders `yaml:"modify_headers" json:"modify_headers" jsonschema:"required"`
+}
+
+// OAuthLogin is how a login to an OAuth service is made.
+type OAuthLogin struct {
+	// Issuer URL. Its endpoints are discovered from `/.well-known/openid-configuration`, or `/.well-known/oauth-authorization-server`.
+	Issuer string `yaml:"issuer" json:"issuer" jsonschema:"required"`
+	// Client ID of a public client: no client secret is used.
+	ClientID string `yaml:"client_id" json:"client_id" jsonschema:"required"`
+	// Audience requested for the access token, for issuers that take an `audience` parameter.
+	Audience string `yaml:"audience" json:"audience"`
+	// Space-separated scopes to request. Include the scope your issuer needs for refresh tokens, usually `offline_access`; without a refresh token you log in again when the access token expires.
+	Scope string `yaml:"scope" json:"scope"`
+	// Redirect URL registered with the issuer, such as `http://localhost:9876/callback`. It must be an `http` URL on `localhost` or `127.0.0.1` with a port: `oauth login` listens there until the login completes.
+	RedirectURL string `yaml:"redirect_url" json:"redirect_url" jsonschema:"required"`
 }
 
 // Git worktree modes.
@@ -188,6 +424,9 @@ func Load() (Config, error) {
 	default:
 		return cfg, fmt.Errorf("git_worktree.mode: unknown mode %q; use %s, %s or %s", cfg.GitWorktree.Mode, GitWorktreeNone, GitWorktreeMountCommonDir, GitWorktreeReplace)
 	}
+	if err := cfg.EgressProxy.validate(); err != nil {
+		return cfg, fmt.Errorf("egress_proxy.%w", err)
+	}
 	base := filepath.Dir(path)
 	if cfg.Build != nil {
 		cfg.Build.Context, err = expandPath(cfg.Build.Context, base)
@@ -251,6 +490,130 @@ func Load() (Config, error) {
 	}
 	return cfg, nil
 }
+
+var (
+	entryName   = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
+	hostName    = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]([a-z0-9-]*[a-z0-9])?$`)
+	headerToken = regexp.MustCompile("^[A-Za-z0-9!#$%&'*+.^_`|~-]+$")
+)
+
+// validate applies defaults to the egress proxy configuration and checks it.
+// Errors name fields relative to egress_proxy.
+func (e *EgressProxy) validate() error {
+	if e.Listen == "" {
+		e.Listen = defaultListen()
+	}
+	host, port, err := net.SplitHostPort(e.Listen)
+	if err != nil || host == "" || net.ParseIP(host) == nil {
+		return fmt.Errorf("listen: %q must be an IP address and a port, such as %s", e.Listen, DefaultEgressProxyListen)
+	}
+	if n, err := net.LookupPort("tcp", port); err != nil || n == 0 {
+		return fmt.Errorf("listen: invalid port %q", port)
+	}
+	owner := map[string]string{}
+	for service, hosts := range EgressProxyServiceHosts() {
+		for _, h := range hosts {
+			owner[h] = "the built-in " + service + " service"
+		}
+	}
+	// checkName validates the name of entry i of a list and returns the
+	// prefix for errors about its fields.
+	checkName := func(list string, i int, name string, seen map[string]bool) (string, error) {
+		switch {
+		case name == "":
+			return "", fmt.Errorf("%s[%d].name is required", list, i)
+		case !entryName.MatchString(name):
+			return "", fmt.Errorf("%s[%d].name: invalid name %q; use lowercase letters, digits and -", list, i, name)
+		case seen[name]:
+			return "", fmt.Errorf("%s[%d].name: %q is used twice; names must be unique", list, i, name)
+		}
+		seen[name] = true
+		return list + "." + name, nil
+	}
+	claimHosts := func(field string, hosts []string) error {
+		if len(hosts) == 0 {
+			return fmt.Errorf("%s.hosts: at least one host is required", field)
+		}
+		for _, h := range hosts {
+			if !hostName.MatchString(h) {
+				return fmt.Errorf("%s.hosts: %q must be a lowercase host name without a scheme, port or wildcard", field, h)
+			}
+			if other, taken := owner[h]; taken {
+				return fmt.Errorf("%s.hosts: %s already belongs to %s", field, h, other)
+			}
+			owner[h] = field
+		}
+		return nil
+	}
+	seen := map[string]bool{}
+	for i, s := range e.OAuth {
+		field, err := checkName("oauth", i, s.Name, seen)
+		if err != nil {
+			return err
+		}
+		if err := claimHosts(field, s.Hosts); err != nil {
+			return err
+		}
+		issuer, err := url.Parse(s.Login.Issuer)
+		if err != nil || issuer.Host == "" || issuer.RawQuery != "" || issuer.Fragment != "" || (issuer.Scheme != "https" && (issuer.Scheme != "http" || !isLoopbackHost(issuer.Hostname()))) {
+			return fmt.Errorf("%s.login.issuer: %q must be an https URL", field, s.Login.Issuer)
+		}
+		if s.Login.ClientID == "" {
+			return fmt.Errorf("%s.login.client_id is required", field)
+		}
+		redirect, err := url.Parse(s.Login.RedirectURL)
+		if err != nil || redirect.Scheme != "http" || !isLoopbackHost(redirect.Hostname()) || redirect.Port() == "" || redirect.RawQuery != "" || redirect.Fragment != "" {
+			return fmt.Errorf("%s.login.redirect_url: %q must be an http URL on localhost or 127.0.0.1 with a port, such as http://localhost:9876/callback", field, s.Login.RedirectURL)
+		}
+		if err := s.ModifyHeaders.validate(field + ".modify_headers"); err != nil {
+			return err
+		}
+	}
+	seen = map[string]bool{}
+	for i, k := range e.APIKeys {
+		field, err := checkName("api_keys", i, k.Name, seen)
+		if err != nil {
+			return err
+		}
+		if err := claimHosts(field, k.Hosts); err != nil {
+			return err
+		}
+		if err := k.ModifyHeaders.validate(field + ".modify_headers"); err != nil {
+			return err
+		}
+	}
+	seen = map[string]bool{}
+	for i := range e.CredentialHelpers {
+		h := &e.CredentialHelpers[i]
+		field, err := checkName("credential_helpers", i, h.Name, seen)
+		if err != nil {
+			return err
+		}
+		if len(h.Command) == 0 || h.Command[0] == "" {
+			return fmt.Errorf("%s.command is required", field)
+		}
+		for k := range h.Environment {
+			if k == "" || strings.ContainsAny(k, "=\x00") {
+				return fmt.Errorf("%s.environment: invalid variable name %q", field, k)
+			}
+		}
+		switch h.Approval {
+		case "":
+			h.Approval = ApprovalPrompt
+		case ApprovalPrompt, ApprovalAlways:
+		default:
+			return fmt.Errorf("%s.approval: unknown mode %q; use %s or %s", field, h.Approval, ApprovalPrompt, ApprovalAlways)
+		}
+		if h.Cache != "" {
+			if d, err := time.ParseDuration(h.Cache); err != nil || d < 0 {
+				return fmt.Errorf("%s.cache: %q must be a duration such as 10m", field, h.Cache)
+			}
+		}
+	}
+	return nil
+}
+
+func isLoopbackHost(host string) bool { return host == "localhost" || host == "127.0.0.1" }
 
 // volumeName matches the Docker volume names that volumes[].source accepts.
 var volumeName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)

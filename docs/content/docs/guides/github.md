@@ -57,4 +57,4 @@ isodev exec gh auth status
 
 ## Trade-offs
 
-- **Anything in the container can read the token,** including agents and the tools they run. Grant it only the repositories and permissions the containers need.
+- **Anything in the container can read the token,** including agents and the tools they run. Grant it only the repositories and permissions the containers need. To keep the token on the host instead, use the [egress proxy](../../egress-proxy).

@@ -20,6 +20,12 @@ Each guide adds one feature to your containers and comes with a complete, tested
   {{< card link="git-config" title="Git config" subtitle="Your host Git config: identity, settings and global ignore file." >}}
 {{< /cards >}}
 
+## Credentials
+
+{{< cards >}}
+  {{< card link="../egress-proxy" title="Egress proxy" subtitle="GitHub, Claude, Codex and OAuth credentials and commit signing, without the secrets in the container." >}}
+{{< /cards >}}
+
 ## Tools
 
 {{< cards >}}

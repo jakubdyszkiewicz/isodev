@@ -19,4 +19,5 @@ Isodev isolates workspaces from each other and from the host. It is **not** a sa
   {{< card link="configuration" title="Configuration" subtitle="Every config.yaml field, with editor completion." >}}
   {{< card link="git-worktrees" title="Git worktrees" subtitle="Make Git work in a worktree's container." >}}
   {{< card link="integrations" title="Integrations" subtitle="Paseo and Zed." >}}
+  {{< card link="egress-proxy" title="Egress proxy" subtitle="Keep credentials on the host and out of containers." >}}
 {{< /cards >}}

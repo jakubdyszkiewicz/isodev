@@ -1,0 +1,14 @@
+#!/bin/sh
+# Git's gpg.ssh.program. Git signs with:
+#   PROGRAM -Y sign -n git -f KEY [-U] FILE
+# and reads the signature from FILE.sig. The egress proxy on the host makes
+# the signature, so the private key never enters the container. Everything
+# else, such as verifying signatures, goes to ssh-keygen.
+set -eu
+if [ "${1:-}" = "-Y" ] && [ "${2:-}" = "sign" ]; then
+  for file in "$@"; do :; done # The last argument.
+  curl -fsS --data-binary "@$file" -H 'Content-Type: application/octet-stream' \
+    "$ISODEV_EGRESS_PROXY_URL/ssh/sign" -o "$file.sig"
+  exit 0
+fi
+exec ssh-keygen "$@"

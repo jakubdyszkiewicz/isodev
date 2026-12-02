@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"github.com/jakubdyszkiewicz/isodev/internal/config"
+	"github.com/jakubdyszkiewicz/isodev/internal/egressproxy"
+	"github.com/jakubdyszkiewicz/isodev/internal/secrets"
 	"github.com/jakubdyszkiewicz/isodev/internal/shell"
 )
 
@@ -108,6 +110,9 @@ func runArgs(r Record, cfg config.Config) ([]string, error) {
 	for _, k := range keys {
 		args = append(args, "--env", k+"="+cfg.Environment[k])
 	}
+	if cfg.EgressProxy.Enabled {
+		args = append(args, egressProxyArgs(r, cfg)...)
+	}
 	for _, m := range cfg.Volumes {
 		if m.Target == r.WorkspaceFolder || strings.HasPrefix(r.WorkspaceFolder, m.Target+"/") {
 			return nil, fmt.Errorf("mount target %s overlaps workspace %s", m.Target, r.WorkspaceFolder)
@@ -140,6 +145,61 @@ func runArgs(r Record, cfg config.Config) ([]string, error) {
 	}
 	args = append(args, "--mount", bindArgument(r.Cwd, r.WorkspaceFolder), "--workdir", r.WorkspaceFolder, cfg.Image)
 	return append(args, cfg.Command...), nil
+}
+
+// egressProxyTokenPlaceholder stands for the container's egress proxy token in
+// runArgs. Only creating the container reads the real token, so previews and
+// checks don't touch the secret store or print the token.
+const egressProxyTokenPlaceholder = "EGRESS-PROXY-TOKEN" //nolint:gosec // A placeholder, not a credential.
+
+// withEgressProxyToken replaces the placeholder in args with r's token.
+func withEgressProxyToken(r Record, cfg config.Config, args []string) ([]string, error) {
+	if !cfg.EgressProxy.Enabled {
+		return args, nil
+	}
+	token, err := egressproxy.ContainerToken(secrets.Open(), r.Container)
+	if err != nil {
+		return nil, fmt.Errorf("egress proxy token: %w", err)
+	}
+	out := make([]string, len(args))
+	for i, a := range args {
+		out[i] = strings.ReplaceAll(a, egressProxyTokenPlaceholder, token)
+	}
+	return out, nil
+}
+
+// egressProxyArgs points the container at the egress proxy on the host.
+// Variables that the user set in environment are left alone, together with
+// their other spelling: tools read HTTPS_PROXY or https_proxy.
+func egressProxyArgs(r Record, cfg config.Config) []string {
+	url := cfg.EgressProxy.ContainerURLFor(r.Container, egressProxyTokenPlaceholder)
+	// Requests to the container itself and to the proxy's own endpoints go
+	// direct.
+	const direct = "localhost,127.0.0.1,::1," + config.EgressProxyHost
+	var args []string
+	for _, v := range []struct {
+		names []string
+		value string
+	}{
+		{[]string{"HTTPS_PROXY", "https_proxy"}, url},
+		{[]string{"NO_PROXY", "no_proxy"}, direct},
+		{[]string{"ISODEV_EGRESS_PROXY_URL"}, url},
+	} {
+		set := false
+		for _, name := range v.names {
+			_, user := cfg.Environment[name]
+			set = set || user
+		}
+		for _, name := range v.names {
+			if !set {
+				args = append(args, "--env", name+"="+v.value)
+			}
+		}
+	}
+	// Docker Desktop and OrbStack resolve the name already; Docker Engine on
+	// Linux needs the mapping. Docker replaces host-gateway with the address
+	// of its bridge, which is also where the proxy listens by default there.
+	return append(args, "--add-host", config.EgressProxyHost+":host-gateway")
 }
 
 func hookArgs(r Record) []string {

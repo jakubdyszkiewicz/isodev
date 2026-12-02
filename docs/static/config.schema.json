@@ -2,6 +2,33 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://isodev.dyszkiewicz.me/config.schema.json",
   "$defs": {
+    "APIKey": {
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Name of the service, used in commands. It must be unique in the list. Use lowercase letters, digits and `-`."
+        },
+        "hosts": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Hosts whose HTTPS requests get the key, such as `opencode.ai`. Each host belongs to one service. After changing hosts, replace the CA with `isodev egress-proxy ca rotate`."
+        },
+        "modify_headers": {
+          "$ref": "#/$defs/ModifyHeaders",
+          "description": "How the key gets into requests to the hosts."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "name",
+        "hosts",
+        "modify_headers"
+      ],
+      "description": "APIKey is a service whose requests carry a stored key."
+    },
     "Build": {
       "properties": {
         "context": {
@@ -20,6 +47,85 @@
         "context"
       ],
       "description": "Build configures building the image."
+    },
+    "CredentialHelper": {
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Name of the helper, which containers ask for it by, used in commands. It must be unique in the list. Use lowercase letters, digits and `-`."
+        },
+        "command": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Command and arguments that print the credential on standard output. It runs on the host as the proxy's user, without a shell, and containers can't add to or change its arguments. Use an absolute path, or set `PATH` in `environment`: as a service, the proxy has a minimal `PATH`."
+        },
+        "environment": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object",
+          "description": "Environment variables for the command, added to the proxy's own, such as `AWS_PROFILE`."
+        },
+        "approval": {
+          "type": "string",
+          "enum": [
+            "prompt",
+            "always"
+          ],
+          "description": "`prompt` asks you on the host each time a container requests the credential, with a dialog that offers Deny, Allow Once and Always Allow; Always Allow lasts for that workspace until the proxy restarts. `always` releases it to every Isodev container without asking. Prompts need macOS; on Linux, requests to a `prompt` helper are refused, so set `always`.",
+          "default": "prompt"
+        },
+        "cache": {
+          "type": "string",
+          "description": "How long the proxy reuses the command's output instead of running it again, as a duration such as `10m`. Approval is still checked for each request. Keep it shorter than the credential's lifetime. When unset, the command runs for every request."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "name",
+        "command"
+      ],
+      "description": "CredentialHelper is a host command whose output containers can request."
+    },
+    "EgressProxy": {
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Send HTTPS requests from new containers through the egress proxy: Isodev sets `HTTPS_PROXY`, `NO_PROXY` and `ISODEV_EGRESS_PROXY_URL` in the container and makes `host.docker.internal` resolve to the host. The URLs carry a token that identifies the container to the proxy, which refuses requests without one. Variables you set in `environment` win. The proxy must be running, and the container must trust its CA certificate."
+        },
+        "listen": {
+          "type": "string",
+          "description": "Address the proxy listens on, as an IP address and a port. Containers connect to its port on `host.docker.internal`. The default is where that name leads: `127.0.0.1:9870` with Docker Desktop and OrbStack on macOS, which forward it to the host's loopback, and port 9870 on the address of the `docker0` bridge, usually `172.17.0.1`, with Docker Engine on Linux. `isodev config show` prints the address in use. The proxy only serves containers that Isodev created, which authenticate with a token; still, don't listen on an address that other machines reach.",
+          "default": "127.0.0.1:9870"
+        },
+        "oauth": {
+          "items": {
+            "$ref": "#/$defs/OAuthService"
+          },
+          "type": "array",
+          "description": "OAuth services. For each, `isodev egress-proxy oauth login NAME` signs you in with the authorization code flow and PKCE, and the proxy adds the access token to requests to the service's hosts, refreshing it when it expires."
+        },
+        "api_keys": {
+          "items": {
+            "$ref": "#/$defs/APIKey"
+          },
+          "type": "array",
+          "description": "API keys for other services. Store each key with `isodev egress-proxy api-key set NAME`; `modify_headers` says how the proxy puts it into requests, so a container only needs a placeholder. GitHub, Claude and Codex have commands of their own and can't be listed here."
+        },
+        "credential_helpers": {
+          "items": {
+            "$ref": "#/$defs/CredentialHelper"
+          },
+          "type": "array",
+          "description": "Credential helpers: host commands whose output a container can ask the proxy for, for a credential that must be in the container itself because the proxy can't add it to requests. Unlike the proxy's other credentials, a released one can be read and copied by everything in the container, so make the command print something short-lived and narrow."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "EgressProxy configures the egress proxy and whether containers use it."
     },
     "Exec": {
       "properties": {
@@ -51,6 +157,25 @@
       "type": "object",
       "description": "GitWorktree configures how linked Git worktrees work in containers."
     },
+    "HeaderValue": {
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Header name, such as `Authorization` or `X-Api-Key`."
+        },
+        "value": {
+          "type": "string",
+          "description": "Header value, where `{token}` is replaced with the credential, such as `Bearer {token}`, or `{token}` for the credential alone."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "name",
+        "value"
+      ],
+      "description": "HeaderValue is a header and the value it gets."
+    },
     "Lifecycle": {
       "properties": {
         "on_create": {
@@ -69,6 +194,34 @@
       "additionalProperties": false,
       "type": "object",
       "description": "Lifecycle configures the container lifecycle."
+    },
+    "ModifyHeaders": {
+      "properties": {
+        "set": {
+          "items": {
+            "$ref": "#/$defs/HeaderValue"
+          },
+          "type": "array",
+          "description": "Headers set on every request to the hosts, whether or not the request has them. Use it when the client can't send the header the service wants. Every request to the hosts then carries the credential, also one that asked for none, so use it only for hosts that serve nothing else."
+        },
+        "replace": {
+          "items": {
+            "$ref": "#/$defs/HeaderValue"
+          },
+          "type": "array",
+          "description": "Headers replaced only in requests that already have them, whatever their value. The client then chooses how it authenticates, and a request without a credential stays that way. List several when a service takes the credential in different headers, such as `Authorization` for one API and `X-Api-Key` for another."
+        },
+        "remove": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Headers removed from every request, such as a placeholder `X-Api-Key` that the client insists on sending next to a header from `set`."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "ModifyHeaders says how a credential gets into a request."
     },
     "Mount": {
       "properties": {
@@ -100,6 +253,70 @@
         "target"
       ],
       "description": "Mount is a host path or Docker volume mounted into each new container."
+    },
+    "OAuthLogin": {
+      "properties": {
+        "issuer": {
+          "type": "string",
+          "description": "Issuer URL. Its endpoints are discovered from `/.well-known/openid-configuration`, or `/.well-known/oauth-authorization-server`."
+        },
+        "client_id": {
+          "type": "string",
+          "description": "Client ID of a public client: no client secret is used."
+        },
+        "audience": {
+          "type": "string",
+          "description": "Audience requested for the access token, for issuers that take an `audience` parameter."
+        },
+        "scope": {
+          "type": "string",
+          "description": "Space-separated scopes to request. Include the scope your issuer needs for refresh tokens, usually `offline_access`; without a refresh token you log in again when the access token expires."
+        },
+        "redirect_url": {
+          "type": "string",
+          "description": "Redirect URL registered with the issuer, such as `http://localhost:9876/callback`. It must be an `http` URL on `localhost` or `127.0.0.1` with a port: `oauth login` listens there until the login completes."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "issuer",
+        "client_id",
+        "redirect_url"
+      ],
+      "description": "OAuthLogin is how a login to an OAuth service is made."
+    },
+    "OAuthService": {
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Name of the service, used in commands. It must be unique in the list. Use lowercase letters, digits and `-`."
+        },
+        "hosts": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Hosts whose HTTPS requests get the token, such as `ai-gateway.example.com`. Each host belongs to one service. After changing hosts, replace the CA with `isodev egress-proxy ca rotate`, because the CA is limited to the proxied hosts and their subdomains."
+        },
+        "login": {
+          "$ref": "#/$defs/OAuthLogin",
+          "description": "How `isodev egress-proxy oauth login` signs you in to the service."
+        },
+        "modify_headers": {
+          "$ref": "#/$defs/ModifyHeaders",
+          "description": "How the access token gets into requests to the hosts."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "name",
+        "hosts",
+        "login",
+        "modify_headers"
+      ],
+      "description": "OAuthService is a service whose requests get an OAuth access token."
     },
     "Script": {
       "properties": {
@@ -194,6 +411,10 @@
     "git_worktree": {
       "$ref": "#/$defs/GitWorktree",
       "description": "How Isodev handles a workspace that is a linked Git worktree. A worktree's `.git` file points into the main repository's Git directory, which the container doesn't have unless Isodev provides it."
+    },
+    "egress_proxy": {
+      "$ref": "#/$defs/EgressProxy",
+      "description": "The optional egress proxy, a host process started with `isodev egress-proxy serve` that adds credentials to requests from containers, so the containers don't hold them. See [Egress proxy](../egress-proxy)."
     }
   },
   "additionalProperties": false,

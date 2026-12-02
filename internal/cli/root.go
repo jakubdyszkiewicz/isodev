@@ -57,7 +57,7 @@ func NewRootCommand() *cobra.Command {
 	root.PersistentFlags().StringP("output", "o", "text", "output format (text or json)")
 	root.PersistentPreRunE = validateGlobalFlags
 	root.AddCommand(newContainerCommands()...)
-	root.AddCommand(newConfigCommand(), newIntegrationCommand())
+	root.AddCommand(newConfigCommand(), newIntegrationCommand(), newEgressProxyCommand())
 	root.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
 		return usageError{cmd.CommandPath(), err}
 	})

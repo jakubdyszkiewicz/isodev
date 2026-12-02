@@ -1,0 +1,40 @@
+# yaml-language-server: $schema=https://isodev.dyszkiewicz.me/config.schema.json
+# gh, Git, Claude Code and Codex without credentials in the container: the
+# egress proxy on the host adds them to requests, and signs commits.
+image: isodev-egress-proxy:latest
+build:
+  context: image
+egress_proxy:
+  enabled: true
+environment:
+  # Placeholders: the tools insist on having a token, and the proxy replaces
+  # whatever they send.
+  GH_TOKEN: isodev-egress-proxy
+  # Claude Code with a subscription. For an API key, set ANTHROPIC_API_KEY
+  # instead, not both.
+  CLAUDE_CODE_OAUTH_TOKEN: isodev-egress-proxy
+  # Tools that bring their own certificate list read the system's instead,
+  # which trust-ca.sh adds the proxy's CA to.
+  SSL_CERT_FILE: /etc/ssl/certs/ca-certificates.crt
+  NODE_EXTRA_CA_CERTS: /etc/ssl/certs/ca-certificates.crt
+  # Optional: only needed for claude --dangerously-skip-permissions as root.
+  IS_SANDBOX: "1"
+volumes:
+  # Git's signing program, which asks the proxy for signatures.
+  - type: bind
+    source: bin/isodev-ssh-sign
+    target: /usr/local/bin/isodev-ssh-sign
+    read_only: true
+  # Asks the proxy for a credential helper's output: isodev-credential NAME.
+  - type: bind
+    source: bin/isodev-credential
+    target: /usr/local/bin/isodev-credential
+    read_only: true
+lifecycle:
+  on_start:
+    scripts:
+      # On every start, so that a rotated CA is picked up by a restart.
+      - file: hooks/trust-ca.sh
+  on_create:
+    scripts:
+      - file: hooks/credentials.sh

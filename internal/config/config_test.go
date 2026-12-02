@@ -172,3 +172,171 @@ func TestLoadVolumes(t *testing.T) {
 		t.Fatalf("volumes = %+v", cfg.Volumes)
 	}
 }
+
+func TestLoadEgressProxy(t *testing.T) {
+	// As on a host without a Docker bridge, whatever this machine has.
+	bridge := dockerBridgeAddress
+	defer func() { dockerBridgeAddress = bridge }()
+	dockerBridgeAddress = func() string { return "" }
+	testutil.Config(t, `egress_proxy:
+  enabled: true
+  oauth:
+    - name: ai-gateway
+      hosts: [ai-gateway.example.com]
+      login:
+        issuer: https://login.example.com/oauth2/v2.0
+        client_id: xyz
+        audience: api://asdf
+        scope: scope1 scope2
+        redirect_url: http://localhost:9876/callback
+      modify_headers:
+        set:
+          - name: Authorization
+            value: "Bearer {token}"
+        remove: [X-Api-Key]
+  api_keys:
+    - name: opencode-go
+      hosts: [opencode.ai]
+      modify_headers:
+        replace:
+          - name: Authorization
+            value: "Bearer {token}"
+          - name: X-Api-Key
+            value: "{token}"
+  credential_helpers:
+    - name: codeartifact
+      command: [aws, codeartifact, get-authorization-token]
+`)
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := cfg.EgressProxy
+	if !e.Enabled || e.Listen != DefaultEgressProxyListen || e.ContainerURL() != "http://host.docker.internal:9870" {
+		t.Errorf("egress proxy = %+v, container URL %s", e, e.ContainerURL())
+	}
+	gateway, ok := e.OAuthService("ai-gateway")
+	if m := gateway.ModifyHeaders; !ok || gateway.Login.ClientID != "xyz" || len(m.Set) != 1 || m.Set[0].Name != "Authorization" || len(m.Remove) != 1 {
+		t.Errorf("oauth service = %+v", gateway)
+	}
+	key, ok := e.APIKey("opencode-go")
+	if m := key.ModifyHeaders; !ok || len(m.Replace) != 2 || m.Replace[1].Name != "X-Api-Key" || len(m.Set) != 0 {
+		t.Errorf("api key = %+v", key)
+	}
+	if helper, ok := e.CredentialHelper("codeartifact"); !ok || helper.Approval != ApprovalPrompt {
+		t.Errorf("credential helper = %+v", helper)
+	}
+	if _, ok := e.APIKey("missing"); ok {
+		t.Error("found an API key service that isn't configured")
+	}
+
+	testutil.Config(t, "image: test:latest\n")
+	if cfg, err = Load(); err != nil || cfg.EgressProxy.Enabled || cfg.EgressProxy.Listen != DefaultEgressProxyListen {
+		t.Errorf("without the section: %+v, %v", cfg.EgressProxy, err)
+	}
+}
+
+// On a Linux host with a Docker bridge, the proxy listens there by default,
+// because containers can't reach the host's loopback.
+func TestLoadEgressProxyListensOnDockerBridge(t *testing.T) {
+	old := dockerBridgeAddress
+	defer func() { dockerBridgeAddress = old }()
+	dockerBridgeAddress = func() string { return "172.17.0.1" }
+
+	testutil.Config(t, "egress_proxy:\n  enabled: true\n")
+	cfg, err := Load()
+	if err != nil || cfg.EgressProxy.Listen != "172.17.0.1:9870" || cfg.EgressProxy.ContainerURL() != "http://host.docker.internal:9870" {
+		t.Errorf("listen = %q, %v", cfg.EgressProxy.Listen, err)
+	}
+	testutil.Config(t, "egress_proxy:\n  listen: 127.0.0.1:9000\n")
+	if cfg, err = Load(); err != nil || cfg.EgressProxy.Listen != "127.0.0.1:9000" {
+		t.Errorf("an explicit listen was replaced: %q, %v", cfg.EgressProxy.Listen, err)
+	}
+	// Without a bridge, such as on macOS, the default is the loopback.
+	dockerBridgeAddress = func() string { return "" }
+	testutil.Config(t, "egress_proxy:\n  enabled: true\n")
+	if cfg, err = Load(); err != nil || cfg.EgressProxy.Listen != DefaultEgressProxyListen {
+		t.Errorf("listen without a bridge = %q, %v", cfg.EgressProxy.Listen, err)
+	}
+}
+
+func TestLoadRejectsInvalidEgressProxy(t *testing.T) {
+	const headers = "      modify_headers: {set: [{name: Authorization, value: \"Bearer {token}\"}]}\n"
+	// oauth builds one service, with the given replacements for its lines.
+	oauth := func(name string, changes map[string]string) string {
+		lines := map[string]string{
+			"hosts":          "      hosts: [gateway.example.com]\n",
+			"login":          "      login: {issuer: \"https://login.example.com\", client_id: xyz, redirect_url: \"http://localhost:9876/callback\"}\n",
+			"modify_headers": headers,
+		}
+		out := "    - name: " + name + "\n"
+		for _, k := range []string{"hosts", "login", "modify_headers"} {
+			if v, ok := changes[k]; ok {
+				if v != "" {
+					out += "      " + v + "\n"
+				}
+				continue
+			}
+			out += lines[k]
+		}
+		return out + changes["extra"]
+	}
+	one := func(changes map[string]string) string { return "egress_proxy:\n  oauth:\n" + oauth("svc", changes) }
+	login := func(fields string) map[string]string { return map[string]string{"login": "login: {" + fields + "}"} }
+	modify := func(rules string) map[string]string {
+		return map[string]string{"modify_headers": "modify_headers: " + rules}
+	}
+	apiKey := func(body string) string { return "egress_proxy:\n  api_keys:\n    - name: x\n" + body }
+	helper := func(body string) string { return "egress_proxy:\n  credential_helpers:\n    - " + body }
+	for name, tc := range map[string]struct{ config, want string }{
+		"listen name":    {"egress_proxy:\n  listen: localhost:9870\n", "listen"},
+		"host gateway":   {"egress_proxy:\n  host_gateway: 172.17.0.1\n", "host_gateway"},
+		"listen no port": {"egress_proxy:\n  listen: 127.0.0.1\n", "listen"},
+
+		"old map form":     {"egress_proxy:\n  oauth:\n    svc:\n      hosts: [gateway.example.com]\n", "cannot unmarshal"},
+		"no name":          {"egress_proxy:\n  oauth:\n    - hosts: [gateway.example.com]\n", "oauth[0].name is required"},
+		"bad name":         {"egress_proxy:\n  oauth:\n" + oauth("My_Service", nil), "invalid name"},
+		"duplicate name":   {"egress_proxy:\n  oauth:\n" + oauth("svc", nil) + oauth("svc", map[string]string{"hosts": "hosts: [other.example.com]"}), `"svc" is used twice`},
+		"no hosts":         {one(map[string]string{"hosts": "hosts: []"}), "at least one host"},
+		"host with scheme": {one(map[string]string{"hosts": "hosts: [https://gateway.example.com]"}), "host name"},
+		"wildcard host":    {one(map[string]string{"hosts": `hosts: ["*.example.com"]`}), "host name"},
+		"built-in host":    {one(map[string]string{"hosts": "hosts: [api.github.com]"}), "built-in github service"},
+		"duplicate host":   {"egress_proxy:\n  oauth:\n" + oauth("svc", nil) + oauth("other", nil), "already belongs to oauth.svc"},
+		"http issuer":      {one(login(`issuer: "http://login.example.com", client_id: xyz, redirect_url: "http://localhost:9876/callback"`)), "https URL"},
+		"no client":        {one(login(`issuer: "https://login.example.com", redirect_url: "http://localhost:9876/callback"`)), "login.client_id is required"},
+		"remote redirect":  {one(login(`issuer: "https://login.example.com", client_id: xyz, redirect_url: "http://example.com:9876/callback"`)), "login.redirect_url"},
+		"redirect no port": {one(login(`issuer: "https://login.example.com", client_id: xyz, redirect_url: "http://localhost/callback"`)), "login.redirect_url"},
+		"client secret":    {one(login(`issuer: "https://login.example.com", client_id: xyz, client_secret: nope`)), "client_secret"},
+		"flat login":       {one(map[string]string{"login": "issuer: https://login.example.com"}), "issuer"},
+		"old inject":       {one(map[string]string{"modify_headers": "inject: {header: Authorization}"}), "inject"},
+		"no headers":       {one(modify("{remove: [X-Api-Key]}")), "at least one header under set or replace"},
+		"value no token":   {one(modify("{set: [{name: Authorization, value: Bearer}]}")), "{token}"},
+		"old header key":   {one(modify(`{set: [{header: Authorization, value: "{token}"}]}`)), "header"},
+		"bad header":       {one(modify(`{set: [{name: "X Bad", value: "{token}"}]}`)), "invalid header name"},
+		"header twice":     {one(modify(`{set: [{name: Authorization, value: "{token}"}], replace: [{name: authorization, value: "{token}"}]}`)), "already listed under set"},
+		"set and remove":   {one(modify(`{set: [{name: X-Api-Key, value: "{token}"}], remove: [X-Api-Key]}`)), "already listed under set"},
+
+		"api key no hosts":   {apiKey(headers), "at least one host"},
+		"api key no headers": {apiKey("      hosts: [api.example.com]\n"), "at least one header under set or replace"},
+		"api key built-in":   {apiKey("      hosts: [api.anthropic.com]\n" + headers), "built-in claude service"},
+		"api key openai":     {apiKey("      hosts: [api.openai.com]\n" + headers), "built-in codex service"},
+		"api key oauth host": {"egress_proxy:\n  oauth:\n" + oauth("svc", nil) + "  api_keys:\n    - name: x\n      hosts: [gateway.example.com]\n" + headers, "already belongs to oauth.svc"},
+		"api key twice":      {apiKey("      hosts: [api.example.com]\n      modify_headers: {replace: [{name: X-Api-Key, value: \"{token}\"}, {name: x-api-key, value: \"{token}\"}]}\n"), "already listed under replace"},
+		"api key no value":   {apiKey("      hosts: [api.example.com]\n      modify_headers: {replace: [{name: Authorization}]}\n"), "{token}"},
+		"api key same name":  {apiKey("      hosts: [a.example.com]\n"+headers) + "    - name: x\n      hosts: [b.example.com]\n" + headers, `"x" is used twice`},
+
+		"helper no name":    {helper("command: [aws]\n"), "credential_helpers[0].name is required"},
+		"helper no command": {helper("name: x\n"), "command is required"},
+		"helper approval":   {helper("name: x\n      command: [aws]\n      approval: never\n"), "unknown mode"},
+		"helper cache":      {helper("name: x\n      command: [aws]\n      cache: soon\n"), "duration"},
+		"helper name":       {helper("name: Bad_Name\n      command: [aws]\n"), "invalid name"},
+		"helper twice":      {helper("name: x\n      command: [aws]\n    - name: x\n      command: [aws]\n"), `"x" is used twice`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			testutil.Config(t, tc.config)
+			if _, err := Load(); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v, want it to mention %q\n%s", err, tc.want, tc.config)
+			}
+		})
+	}
+}

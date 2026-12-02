@@ -42,6 +42,11 @@ linters:
             - "github.com/tailscale/hujson"
             - "gopkg.in/yaml.v3"
             - "github.com/invopop/jsonschema"
+            # The egress proxy: Keychain access without cgo, SSH keys and
+            # signatures, and reading secrets from a terminal without echo.
+            - "github.com/ebitengine/purego"
+            - "golang.org/x/crypto/ssh"
+            - "golang.org/x/term"
         # Containers know nothing about Git worktrees, integrations or the CLI.
         container:
           files:
@@ -53,6 +58,19 @@ linters:
               desc: "container must not depend on integrations; use internal/workspace"
             - pkg: "github.com/jakubdyszkiewicz/isodev/internal/workspace"
               desc: "workspace builds on container, not the other way round"
+        # The egress proxy is independent of containers and workspaces.
+        egressproxy:
+          files:
+            - "**/internal/egressproxy/**"
+          deny:
+            - pkg: "github.com/jakubdyszkiewicz/isodev/internal/cli"
+              desc: "the egress proxy must not depend on the CLI"
+            - pkg: "github.com/jakubdyszkiewicz/isodev/internal/container"
+              desc: "the egress proxy must not depend on containers"
+            - pkg: "github.com/jakubdyszkiewicz/isodev/internal/integration"
+              desc: "the egress proxy must not depend on integrations"
+            - pkg: "github.com/jakubdyszkiewicz/isodev/internal/workspace"
+              desc: "the egress proxy must not depend on workspaces"
         # Configuration and helpers sit below everything else.
         foundation:
           files:
@@ -61,6 +79,7 @@ linters:
             - "**/internal/shell/**"
             - "**/internal/fsutil/**"
             - "**/internal/gendoc/**"
+            - "**/internal/secrets/**"
           deny:
             - pkg: "github.com/jakubdyszkiewicz/isodev/internal/cli"
               desc: "foundation packages must not depend on the CLI"

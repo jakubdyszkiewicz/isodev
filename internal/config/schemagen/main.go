@@ -64,6 +64,9 @@ func reflectSchema() (*jsonschema.Schema, error) {
 	setDefault(s, "image", config.DefaultImage)
 	setDefault(s, "command", config.DefaultCommand())
 	setDefault(definition(s, s.Properties.Value("build")), "dockerfile", config.DefaultDockerfile)
+	egress := definition(s, s.Properties.Value("egress_proxy"))
+	setDefault(egress, "listen", config.DefaultEgressProxyListen)
+	setDefault(definition(s, egress.Properties.Value("credential_helpers").Items), "approval", config.ApprovalPrompt)
 	return s, nil
 }
 
