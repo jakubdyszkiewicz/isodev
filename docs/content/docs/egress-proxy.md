@@ -292,7 +292,7 @@ Tools that carry their own certificate list don't read the system's. The example
 
 ## Linux
 
-With Docker Engine on Linux, containers reach the host at the Docker bridge address, not at `127.0.0.1`, so listen there:
+With Docker Engine on Linux, containers can't reach the host's `127.0.0.1`. They reach the host at the address of the Docker bridge, `docker0`, usually `172.17.0.1`, and that is where the proxy listens by default on Linux: `isodev config show` prints the address under `egress_proxy.listen`. Nothing needs configuring unless your setup differs, in which case set it yourself:
 
 ```yaml
 egress_proxy:
@@ -300,17 +300,11 @@ egress_proxy:
   listen: 172.17.0.1:9870
 ```
 
-`ip -4 addr show docker0` shows the address. If a firewall filters traffic from containers to the host, allow the port.
+If a firewall filters traffic from containers to the host, allow the port.
 
-Isodev makes `host.docker.internal` resolve to the host with Docker's `host-gateway`. If `isodev up` fails with `could not parse extra host IP` or `invalid IP`, the Docker daemon knows no gateway address; give the bridge address yourself:
+Isodev makes `host.docker.internal` resolve to the host with Docker's `host-gateway`, which is that same bridge address. If `isodev up` fails with `invalid IP` for it, the Docker daemon doesn't know its gateway address; set [`host-gateway-ip`](https://docs.docker.com/reference/cli/dockerd/) in the daemon's configuration.
 
-```yaml
-egress_proxy:
-  enabled: true
-  listen: 172.17.0.1:9870
-  host_gateway: 172.17.0.1
-```
- `isodev egress-proxy install` creates a systemd user unit; read its logs with `journalctl --user -u isodev-egress-proxy`.
+`isodev egress-proxy install` creates a systemd user unit; read its logs with `journalctl --user -u isodev-egress-proxy`.
 
 Linux has no Keychain, so the secrets are files in `~/.config/isodev/secrets/` with mode `0600`. Anything that runs as your user can read them. They still stay out of containers, as long as you don't mount that directory.
 

@@ -174,6 +174,10 @@ func TestLoadVolumes(t *testing.T) {
 }
 
 func TestLoadEgressProxy(t *testing.T) {
+	// As on a host without a Docker bridge, whatever this machine has.
+	bridge := dockerBridgeAddress
+	defer func() { dockerBridgeAddress = bridge }()
+	dockerBridgeAddress = func() string { return "" }
 	testutil.Config(t, `egress_proxy:
   enabled: true
   oauth:
@@ -232,6 +236,30 @@ func TestLoadEgressProxy(t *testing.T) {
 	}
 }
 
+// On a Linux host with a Docker bridge, the proxy listens there by default,
+// because containers can't reach the host's loopback.
+func TestLoadEgressProxyListensOnDockerBridge(t *testing.T) {
+	old := dockerBridgeAddress
+	defer func() { dockerBridgeAddress = old }()
+	dockerBridgeAddress = func() string { return "172.17.0.1" }
+
+	testutil.Config(t, "egress_proxy:\n  enabled: true\n")
+	cfg, err := Load()
+	if err != nil || cfg.EgressProxy.Listen != "172.17.0.1:9870" || cfg.EgressProxy.ContainerURL() != "http://host.docker.internal:9870" {
+		t.Errorf("listen = %q, %v", cfg.EgressProxy.Listen, err)
+	}
+	testutil.Config(t, "egress_proxy:\n  listen: 127.0.0.1:9000\n")
+	if cfg, err = Load(); err != nil || cfg.EgressProxy.Listen != "127.0.0.1:9000" {
+		t.Errorf("an explicit listen was replaced: %q, %v", cfg.EgressProxy.Listen, err)
+	}
+	// Without a bridge, such as on macOS, the default is the loopback.
+	dockerBridgeAddress = func() string { return "" }
+	testutil.Config(t, "egress_proxy:\n  enabled: true\n")
+	if cfg, err = Load(); err != nil || cfg.EgressProxy.Listen != DefaultEgressProxyListen {
+		t.Errorf("listen without a bridge = %q, %v", cfg.EgressProxy.Listen, err)
+	}
+}
+
 func TestLoadRejectsInvalidEgressProxy(t *testing.T) {
 	const headers = "      modify_headers: {set: [{name: Authorization, value: \"Bearer {token}\"}]}\n"
 	// oauth builds one service, with the given replacements for its lines.
@@ -262,7 +290,7 @@ func TestLoadRejectsInvalidEgressProxy(t *testing.T) {
 	helper := func(body string) string { return "egress_proxy:\n  credential_helpers:\n    - " + body }
 	for name, tc := range map[string]struct{ config, want string }{
 		"listen name":    {"egress_proxy:\n  listen: localhost:9870\n", "listen"},
-		"host gateway":   {"egress_proxy:\n  host_gateway: docker0\n", "host_gateway"},
+		"host gateway":   {"egress_proxy:\n  host_gateway: 172.17.0.1\n", "host_gateway"},
 		"listen no port": {"egress_proxy:\n  listen: 127.0.0.1\n", "listen"},
 
 		"old map form":     {"egress_proxy:\n  oauth:\n    svc:\n      hosts: [gateway.example.com]\n", "cannot unmarshal"},

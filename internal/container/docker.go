@@ -197,8 +197,9 @@ func egressProxyArgs(r Record, cfg config.Config) []string {
 		}
 	}
 	// Docker Desktop and OrbStack resolve the name already; Docker Engine on
-	// Linux needs the mapping.
-	return append(args, "--add-host", config.EgressProxyHost+":"+cfg.EgressProxy.HostGateway)
+	// Linux needs the mapping. Docker replaces host-gateway with the address
+	// of its bridge, which is also where the proxy listens by default there.
+	return append(args, "--add-host", config.EgressProxyHost+":host-gateway")
 }
 
 func hookArgs(r Record) []string {

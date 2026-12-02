@@ -98,13 +98,8 @@
         },
         "listen": {
           "type": "string",
-          "description": "Address the proxy listens on. Containers connect to its port on `host.docker.internal`. With Docker Desktop and OrbStack on macOS that reaches `127.0.0.1` on the host. With Docker Engine on Linux, listen on the Docker bridge address instead, usually `172.17.0.1:9870`. The proxy only serves containers that Isodev created, which authenticate with a token; still, don't listen on an address that other machines reach.",
+          "description": "Address the proxy listens on, as an IP address and a port. Containers connect to its port on `host.docker.internal`. The default is where that name leads: `127.0.0.1:9870` with Docker Desktop and OrbStack on macOS, which forward it to the host's loopback, and port 9870 on the address of the `docker0` bridge, usually `172.17.0.1`, with Docker Engine on Linux. `isodev config show` prints the address in use. The proxy only serves containers that Isodev created, which authenticate with a token; still, don't listen on an address that other machines reach.",
           "default": "127.0.0.1:9870"
-        },
-        "host_gateway": {
-          "type": "string",
-          "description": "What `host.docker.internal` resolves to in containers, passed to `docker run --add-host`: `host-gateway`, which Docker replaces with the host's address, or an IP address. Set the Docker bridge address, usually `172.17.0.1`, if Docker rejects `host-gateway` with `invalid IP`, which happens when the daemon knows no gateway address.",
-          "default": "host-gateway"
         },
         "oauth": {
           "items": {

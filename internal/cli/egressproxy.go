@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"os"
 	"os/signal"
 	"runtime"
@@ -62,6 +63,9 @@ func newEgressServeCommand() *cobra.Command {
 		}
 		ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
+		if host, _, _ := net.SplitHostPort(cfg.EgressProxy.Listen); runtime.GOOS == "linux" && net.ParseIP(host).IsLoopback() {
+			logger.Printf("WARNING: listening on %s, which containers usually can't reach on Linux; set egress_proxy.listen to the address of the Docker bridge, usually 172.17.0.1:9870", cfg.EgressProxy.Listen)
+		}
 		logger.Printf("isodev egress proxy listening on %s; containers use %s; secrets are in %s", cfg.EgressProxy.Listen, cfg.EgressProxy.ContainerURL(), store.Location())
 		return server.ListenAndServe(ctx)
 	}, nil)}

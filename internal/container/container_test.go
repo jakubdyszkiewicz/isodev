@@ -224,10 +224,6 @@ func TestRunArgsEgressProxy(t *testing.T) {
 	if err != nil || want == "" || args[1] != "HTTPS_PROXY=http://worker:"+want+"@host" {
 		t.Errorf("withEgressProxyToken = %v, %v", args, err)
 	}
-	// An address for Docker daemons that reject host-gateway.
-	if got = load("image: test:latest\negress_proxy:\n  enabled: true\n  host_gateway: 172.17.0.1\n"); !strings.Contains(got, "--add-host host.docker.internal:172.17.0.1") {
-		t.Errorf("host_gateway was not used: %s", got)
-	}
 	// A variable from environment wins, in either spelling.
 	got = load("image: test:latest\nenvironment:\n  https_proxy: http://mine:1\negress_proxy:\n  enabled: true\n")
 	if strings.Contains(got, "HTTPS_PROXY=") || !strings.Contains(got, "--env https_proxy=http://mine:1") || !strings.Contains(got, "ISODEV_EGRESS_PROXY_URL=http://worker:EGRESS-PROXY-TOKEN@host.docker.internal:9870") {

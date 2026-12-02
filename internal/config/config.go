@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -63,11 +64,44 @@ type Config struct {
 }
 
 // DefaultEgressProxyListen is the address the egress proxy listens on when
-// egress_proxy.listen is not set.
+// egress_proxy.listen is not set, except on Linux hosts with a Docker bridge;
+// see defaultListen.
 const DefaultEgressProxyListen = "127.0.0.1:9870"
 
-// DefaultEgressProxyHostGateway makes Docker choose the host's address.
-const DefaultEgressProxyHostGateway = "host-gateway"
+// dockerBridgeAddress returns the IPv4 address of the Docker bridge on a
+// Linux host, or "" if there is none. Tests replace it.
+var dockerBridgeAddress = func() string {
+	if runtime.GOOS != "linux" {
+		return ""
+	}
+	iface, err := net.InterfaceByName("docker0")
+	if err != nil {
+		return ""
+	}
+	addrs, err := iface.Addrs()
+	if err != nil {
+		return ""
+	}
+	for _, addr := range addrs {
+		if ipnet, ok := addr.(*net.IPNet); ok && ipnet.IP.To4() != nil {
+			return ipnet.IP.String()
+		}
+	}
+	return ""
+}
+
+// defaultListen is where the proxy listens when listen is not set: the
+// address where containers find the host. With Docker Desktop and OrbStack
+// that is the host's loopback, which they forward host.docker.internal to.
+// With Docker Engine on Linux, containers can't reach the host's loopback,
+// and host.docker.internal is the Docker bridge.
+func defaultListen() string {
+	if bridge := dockerBridgeAddress(); bridge != "" {
+		_, port, _ := net.SplitHostPort(DefaultEgressProxyListen)
+		return net.JoinHostPort(bridge, port)
+	}
+	return DefaultEgressProxyListen
+}
 
 // EgressProxyHost is the name containers reach the host's egress proxy by.
 const EgressProxyHost = "host.docker.internal"
@@ -86,10 +120,8 @@ func EgressProxyServiceHosts() map[string][]string {
 type EgressProxy struct {
 	// Send HTTPS requests from new containers through the egress proxy: Isodev sets `HTTPS_PROXY`, `NO_PROXY` and `ISODEV_EGRESS_PROXY_URL` in the container and makes `host.docker.internal` resolve to the host. The URLs carry a token that identifies the container to the proxy, which refuses requests without one. Variables you set in `environment` win. The proxy must be running, and the container must trust its CA certificate.
 	Enabled bool `yaml:"enabled" json:"enabled"`
-	// Address the proxy listens on. Containers connect to its port on `host.docker.internal`. With Docker Desktop and OrbStack on macOS that reaches `127.0.0.1` on the host. With Docker Engine on Linux, listen on the Docker bridge address instead, usually `172.17.0.1:9870`. The proxy only serves containers that Isodev created, which authenticate with a token; still, don't listen on an address that other machines reach.
+	// Address the proxy listens on, as an IP address and a port. Containers connect to its port on `host.docker.internal`. The default is where that name leads: `127.0.0.1:9870` with Docker Desktop and OrbStack on macOS, which forward it to the host's loopback, and port 9870 on the address of the `docker0` bridge, usually `172.17.0.1`, with Docker Engine on Linux. `isodev config show` prints the address in use. The proxy only serves containers that Isodev created, which authenticate with a token; still, don't listen on an address that other machines reach.
 	Listen string `yaml:"listen" json:"listen"`
-	// What `host.docker.internal` resolves to in containers, passed to `docker run --add-host`: `host-gateway`, which Docker replaces with the host's address, or an IP address. Set the Docker bridge address, usually `172.17.0.1`, if Docker rejects `host-gateway` with `invalid IP`, which happens when the daemon knows no gateway address.
-	HostGateway string `yaml:"host_gateway" json:"host_gateway"`
 	// OAuth services. For each, `isodev egress-proxy oauth login NAME` signs you in with the authorization code flow and PKCE, and the proxy adds the access token to requests to the service's hosts, refreshing it when it expires.
 	OAuth []OAuthService `yaml:"oauth" json:"oauth"`
 	// API keys for other services. Store each key with `isodev egress-proxy api-key set NAME`; `modify_headers` says how the proxy puts it into requests, so a container only needs a placeholder. GitHub, Claude and Codex have commands of their own and can't be listed here.
@@ -469,7 +501,7 @@ var (
 // Errors name fields relative to egress_proxy.
 func (e *EgressProxy) validate() error {
 	if e.Listen == "" {
-		e.Listen = DefaultEgressProxyListen
+		e.Listen = defaultListen()
 	}
 	host, port, err := net.SplitHostPort(e.Listen)
 	if err != nil || host == "" || net.ParseIP(host) == nil {
@@ -477,12 +509,6 @@ func (e *EgressProxy) validate() error {
 	}
 	if n, err := net.LookupPort("tcp", port); err != nil || n == 0 {
 		return fmt.Errorf("listen: invalid port %q", port)
-	}
-	if e.HostGateway == "" {
-		e.HostGateway = DefaultEgressProxyHostGateway
-	}
-	if e.HostGateway != DefaultEgressProxyHostGateway && net.ParseIP(e.HostGateway) == nil {
-		return fmt.Errorf("host_gateway: %q must be %s or an IP address", e.HostGateway, DefaultEgressProxyHostGateway)
 	}
 	owner := map[string]string{}
 	for service, hosts := range EgressProxyServiceHosts() {
