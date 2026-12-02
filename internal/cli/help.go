@@ -118,8 +118,8 @@ var (
 	zedInstallTaskLong = "Add or update the manually triggered \"Prepare isodev worktree\" task in Zed's global `tasks.json` on this machine, preserving comments and other tasks and backing up the file. Run it from Zed's **Task: Spawn** after opening a worktree."
 
 	egressProxyLong = paragraphs(
-		"The egress proxy runs on the host and adds credentials to HTTPS requests from containers, so that containers hold no credentials: a GitHub token, a Claude subscription token, a Codex login, and logins of OAuth services from `egress_proxy.oauth`. It also signs Git commits with an SSH key. Connections to all other hosts pass through it unread.",
-		"Credentials are stored in the macOS Keychain, in items that only Isodev reads without macOS asking you, or on Linux in files only you can read in `~/.config/isodev/secrets/`. Enter them with the `set-token`, `import-key` and `login` commands.",
+		"The egress proxy runs on the host and adds credentials to HTTPS requests from containers, so that containers hold no credentials: a GitHub token, Claude and Codex subscriptions or API keys, API keys of other services from `egress_proxy.api_keys`, and logins of OAuth services from `egress_proxy.oauth`. It also signs Git commits with an SSH key. Connections to all other hosts pass through it unread.",
+		"Credentials are stored in the macOS Keychain, in items that only Isodev reads without macOS asking you, or on Linux in files only you can read in `~/.config/isodev/secrets/`. Enter them with the `set`, `oauth-login`, `import-key` and `login` commands.",
 		"Run the proxy with `serve`, or `install` it to start when you log in, and set `egress_proxy.enabled: true` so that new containers use it. Setup guide: "+docsURL+"egress-proxy/",
 	)
 
@@ -134,32 +134,37 @@ var (
 		"The service runs this `isodev` binary from its current path, so run `install` again if the binary moves. Running it again also restarts the proxy.",
 	)
 
-	egressUninstallLong = "Stop the egress proxy service and remove its definition. Stored credentials stay; delete them with the `delete-token`, `delete-key` and `logout` commands."
+	egressUninstallLong = "Stop the egress proxy service and remove its definition. Stored credentials stay; delete them with the `delete`, `delete-key` and `logout` commands."
 
 	egressGitHubLong = paragraphs(
-		"The proxy adds the token to requests to `github.com`, `gist.github.com`, `api.github.com` and `uploads.github.com`, replacing any `Authorization` header from the container. `gh` and Git over HTTPS then work in containers without a token.",
+		"The proxy adds the token to every request to `github.com`, `gist.github.com`, `api.github.com` and `uploads.github.com`, replacing any `Authorization` header from the container. `gh` and Git over HTTPS then work in containers without a token.",
 		"`gh` refuses to run without a token of its own, so set `GH_TOKEN` in the container to any placeholder value.",
 	)
 
 	egressClaudeLong = paragraphs(
-		"The proxy adds the token from `claude setup-token`, which uses your Claude subscription, to requests to `api.anthropic.com`, replacing any `Authorization` header and removing `X-Api-Key`.",
-		"Claude Code only sends subscription requests when it has an OAuth token, so set `CLAUDE_CODE_OAUTH_TOKEN` in the container to any placeholder value.",
-		"Isodev itself never calls the Claude API with the token. Only Claude Code's own requests carry it, so `status` reports whether a token is stored, not whether it is valid.",
+		"The proxy holds two kinds of Claude credential, and you can store either or both: the OAuth token from `claude setup-token`, which uses your Claude subscription, and an API key.",
+		"Claude Code decides which one a request uses. With `CLAUDE_CODE_OAUTH_TOKEN` set in the container, it sends an `Authorization` header, which the proxy replaces with the OAuth token. With `ANTHROPIC_API_KEY` set, it sends `X-Api-Key`, which the proxy replaces with the API key. Set the one you want to any placeholder value. Requests to `api.anthropic.com` without either header are forwarded as they are.",
+		"Isodev itself never calls the Claude API with these credentials. Only Claude Code's own requests carry them.",
 	)
 
+	egressClaudeStatusLong = "Report which Claude credentials are stored, and fail if none is. They aren't sent anywhere: Isodev never contacts Claude with them, so this can't tell whether they are still valid. To find out, run Claude Code in a container."
+
 	egressCodexLong = paragraphs(
-		"A ChatGPT subscription login for Codex is not one token but a set: an access token, an ID token, and a refresh token that changes every time it is used. `login` signs in and stores the set. The proxy refreshes it, and adds the access token and account to requests to `chatgpt.com`.",
-		"Containers get an `auth.json` with the same account but tokens that authenticate nothing, from the proxy's `/codex/auth.json` endpoint. When Codex in a container refreshes them, the proxy answers the request itself.",
+		"The proxy holds two kinds of Codex credential, and you can store either or both: a ChatGPT subscription login, from `oauth-login`, and an OpenAI API key.",
+		"A ChatGPT login is not one token but a set: an access token, an ID token, and a refresh token that changes every time it is used. The proxy refreshes it, and adds the access token and account to requests to `chatgpt.com`. Containers get an `auth.json` with the same account but tokens that authenticate nothing, from the proxy's `/codex/auth.json` endpoint. When Codex in a container refreshes them, the proxy answers the request itself.",
+		"With `OPENAI_API_KEY` set in the container to any placeholder value, Codex sends it to `api.openai.com` in an `Authorization` header, which the proxy replaces with the stored API key.",
 	)
 
 	egressCodexLoginLong = paragraphs(
-		"Log in to ChatGPT the way `codex login` does, and store the login, replacing an earlier one. Isodev prints the login URL, opens it in your browser, and listens on `localhost:1455`, the address registered for Codex, until ChatGPT redirects back. It waits up to five minutes. Nothing is written to `~/.codex`, so this login is separate from Codex's own on the host.",
+		"Log in to ChatGPT the way `codex login` does, and store the login, replacing an earlier one. Isodev prints the login URL, opens it in your browser, and listens on `localhost:1455`, the address registered for Codex, until ChatGPT redirects back. It waits up to five minutes. Nothing is written to `~/.codex`, so this login is separate from Codex's own on the host. That matters: a refresh token works once, so a login shared with Codex on the host would be logged out as soon as either side refreshed it.",
 		"Codex on the host uses the same port to log in, so don't run both at once. When Isodev runs on another machine, forward the port first, for example with `ssh -L 1455:localhost:1455 HOST`, and open the printed URL in your local browser.",
 	)
 
-	egressCodexSetLong = paragraphs(
-		"Read a Codex `auth.json` with a ChatGPT login from standard input and store it, replacing an earlier one. Prefer `login`; this is for a login made elsewhere.",
-		"Don't pass the `auth.json` that Codex on the host uses. A refresh token works once, so whichever of the two refreshed second would be logged out. Log in to a separate directory, store the result, and delete it: `CODEX_HOME=$(mktemp -d) codex login`, then pass that directory's `auth.json` to this command.",
+	egressCodexStatusLong = "Show the account of the stored ChatGPT login and when its access token expires, and ask ChatGPT whether it accepts the token, directly and not through the proxy. An expired access token isn't checked: the running proxy refreshes it on the next request. For the API key, report only whether one is stored. The command fails if nothing is stored or the login is refused."
+
+	egressAPIKeyLong = paragraphs(
+		"For a service that takes an API key, list its hosts and the headers that carry the key in `egress_proxy.api_keys`, and store the key with `set`. Containers then only need a placeholder: the proxy replaces the key in whichever of the listed headers a request carries.",
+		"Requests without any of those headers are forwarded as they are, so a request that sends no credential doesn't get one. GitHub, Claude and Codex have commands of their own.",
 	)
 
 	egressCALong = paragraphs(

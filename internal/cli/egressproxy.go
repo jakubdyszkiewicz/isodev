@@ -29,18 +29,8 @@ func newEgressProxyCommand() *cobra.Command {
 	cmd.AddCommand(newEgressServeCommand())
 	cmd.AddCommand(newEgressInstallCommands()...)
 	cmd.AddCommand(
-		newTokenCommand(tokenService{
-			use: "github", title: "GitHub", secret: "github",
-			short: "The GitHub token for `gh` and Git over HTTPS", long: egressGitHubLong,
-			check: egressproxy.CheckGitHub,
-		}),
-		newTokenCommand(tokenService{
-			use: "claude", title: "Claude", secret: "claude",
-			short: "The Claude subscription token from `claude setup-token`", long: egressClaudeLong,
-			// No check: the token is only ever sent by Claude Code itself,
-			// through the proxy. Isodev never calls the Claude API with it.
-		}),
-		newCodexCommand(), newCACommand(), newSSHCommand(), newOAuthCommand(), newCredentialHelperCommand(), newAuthCommand(),
+		newGitHubCommand(), newClaudeCommand(), newCodexCommand(), newAPIKeyCommand(),
+		newOAuthCommand(), newSSHCommand(), newCredentialHelperCommand(), newCACommand(), newAuthCommand(),
 	)
 	return cmd
 }
@@ -161,7 +151,7 @@ func deleteSecret(cmd *cobra.Command, name, what string) error {
 		if deleted {
 			printStatus(cmd.OutOrStdout(), what, "", "Deleted from "+store.Location())
 		} else {
-			warn(cmd, "No %s is stored", strings.ToLower(what[:1])+what[1:])
+			warn(cmd, "No %s is stored", lowerFirst(what))
 		}
 	})
 }
@@ -180,7 +170,7 @@ func reportStatus(cmd *cobra.Command, what string, st egressproxy.Status) error 
 		}
 	})
 	if err == nil && !st.Valid {
-		err = fmt.Errorf("the %s was refused", strings.ToLower(what[:1])+what[1:])
+		err = fmt.Errorf("the %s was refused", lowerFirst(what))
 	}
 	return err
 }
@@ -189,104 +179,146 @@ func statusContext(cmd *cobra.Command) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(cmd.Context(), time.Minute)
 }
 
-// tokenService is a service whose credential is a single token.
-type tokenService struct {
-	use, title, secret, short, long string
-	// check asks the service about the token. Without it, status only says
-	// whether a token is stored.
-	check func(ctx context.Context, token string) (egressproxy.Status, error)
+// credential is one stored credential of a service, as the `set` and
+// `delete` commands name it.
+type credential struct {
+	// kind is the subcommand, such as "api-key".
+	kind string
+	// what names it in messages, such as "Claude API key".
+	what string
+	// secret is its name in the secret store.
+	secret string
+	// source says where to get it, for the help of `set`.
+	source string
 }
 
-func newTokenCommand(svc tokenService) *cobra.Command {
-	what := svc.title + " token"
-	command := "isodev egress-proxy " + svc.use
-	set := &cobra.Command{Use: "set-token", Short: "Store the " + what + " read from standard input", Args: cobra.NoArgs,
-		Long:    "Read the " + what + " from standard input and store it, replacing an earlier one. On a terminal, paste the token at the prompt, where it isn't shown; otherwise pipe it in. Don't pass the token as an argument: arguments are visible to other processes and end up in shell history.",
-		Example: "  " + command + " set-token\n  pbpaste | " + command + " set-token",
-		RunE: action(func(cmd *cobra.Command, args []string) error {
-			raw, err := readSecret(cmd, "Paste the "+what+": ")
-			if err != nil {
-				return err
-			}
-			token := strings.TrimSpace(string(raw))
-			if token == "" || strings.ContainsAny(token, " \t\r\n") {
-				return fmt.Errorf("expected one %s on standard input", what)
-			}
-			store := secrets.Open()
-			if err := store.Set(svc.secret, []byte(token)); err != nil {
-				return err
-			}
-			return output(cmd, map[string]any{"stored": true}, func() {
-				printStatus(cmd.OutOrStdout(), what, "", "Stored in "+store.Location())
-			})
-		}, nil)}
-	del := &cobra.Command{Use: "delete-token", Short: "Delete the stored " + what, Args: cobra.NoArgs, RunE: action(func(cmd *cobra.Command, args []string) error {
-		return deleteSecret(cmd, svc.secret, what)
-	}, nil)}
-	statusShort := "Check the stored " + what + " with " + svc.title
-	statusLong := "Send a request to " + svc.title + " with the stored token, directly and not through the proxy, and report whether it was accepted. The command fails if no token is stored or the token is refused."
-	if svc.check == nil {
-		statusShort = "Show whether a " + what + " is stored"
-		statusLong = "Report whether a " + what + " is stored, and fail if none is. The token isn't sent anywhere: Isodev never contacts " + svc.title + " with it, so this can't tell whether the token is still valid. To find out, run the client in a container."
+func lowerFirst(s string) string { return strings.ToLower(s[:1]) + s[1:] }
+
+// storeToken reads one token from standard input and stores it.
+func storeToken(cmd *cobra.Command, what, secret string) error {
+	raw, err := readSecret(cmd, "Paste the "+what+": ")
+	if err != nil {
+		return err
 	}
-	status := &cobra.Command{Use: "status", Short: statusShort, Args: cobra.NoArgs,
-		Long: statusLong,
+	token := strings.TrimSpace(string(raw))
+	if token == "" || strings.ContainsAny(token, " \t\r\n") {
+		return fmt.Errorf("expected one %s on standard input", what)
+	}
+	store := secrets.Open()
+	if err := store.Set(secret, []byte(token)); err != nil {
+		return err
+	}
+	return output(cmd, map[string]any{"stored": true}, func() {
+		printStatus(cmd.OutOrStdout(), what, "", "Stored in "+store.Location())
+	})
+}
+
+const setInputLong = "On a terminal, paste it at the prompt, where it isn't shown; otherwise pipe it in. Don't pass it as an argument: arguments are visible to other processes and end up in shell history."
+
+// newSetCommand returns `SERVICE set KIND` for the service's credentials
+// that are entered as one token.
+func newSetCommand(service string, creds ...credential) *cobra.Command {
+	cmd := &cobra.Command{Use: "set", Short: "Store a credential read from standard input"}
+	for _, c := range creds {
+		path := "isodev egress-proxy " + service + " set " + c.kind
+		cmd.AddCommand(&cobra.Command{Use: c.kind, Short: "Store the " + c.what + " read from standard input", Args: cobra.NoArgs,
+			Long:    paragraphs("Read the "+c.what+" from standard input and store it, replacing an earlier one. "+c.source, setInputLong),
+			Example: "  " + path + "\n  pbpaste | " + path,
+			RunE:    action(func(cmd *cobra.Command, args []string) error { return storeToken(cmd, c.what, c.secret) }, nil)})
+	}
+	return cmd
+}
+
+// newDeleteCommand returns `SERVICE delete KIND` for the service's credentials.
+func newDeleteCommand(creds ...credential) *cobra.Command {
+	cmd := &cobra.Command{Use: "delete", Short: "Delete a stored credential"}
+	for _, c := range creds {
+		cmd.AddCommand(&cobra.Command{Use: c.kind, Short: "Delete the stored " + c.what, Args: cobra.NoArgs, RunE: action(func(cmd *cobra.Command, args []string) error {
+			return deleteSecret(cmd, c.secret, c.what)
+		}, nil)})
+	}
+	return cmd
+}
+
+// stored reports which of the credentials are in the store.
+func stored(store secrets.Store, creds ...credential) (map[string]bool, error) {
+	out := map[string]bool{}
+	for _, c := range creds {
+		_, err := store.Get(c.secret)
+		if err != nil && !errors.Is(err, secrets.ErrNotFound) {
+			return nil, err
+		}
+		out[c.kind] = err == nil
+	}
+	return out, nil
+}
+
+func newGitHubCommand() *cobra.Command {
+	token := credential{kind: "token", what: "GitHub token", secret: egressproxy.SecretGitHubToken,
+		source: "Use a fine-grained personal access token limited to the repositories and permissions the containers need."}
+	status := &cobra.Command{Use: "status", Short: "Check the stored GitHub token with GitHub", Args: cobra.NoArgs,
+		Long: "Send a request to GitHub with the stored token, directly and not through the proxy, and report who it belongs to. The command fails if no token is stored or the token is refused.",
 		RunE: action(func(cmd *cobra.Command, args []string) error {
-			token, err := secrets.Open().Get(svc.secret)
+			value, err := secrets.Open().Get(token.secret)
 			if errors.Is(err, secrets.ErrNotFound) {
-				return fmt.Errorf("no %s is stored; store one with: %s set-token", what, command)
+				return errors.New("no GitHub token is stored; store one with: isodev egress-proxy github set token")
 			}
 			if err != nil {
 				return err
-			}
-			if svc.check == nil {
-				store := secrets.Open()
-				return output(cmd, map[string]any{"stored": true}, func() {
-					printStatus(cmd.OutOrStdout(), what, "", "Stored in "+store.Location()+"; not checked with "+svc.title)
-				})
 			}
 			ctx, cancel := statusContext(cmd)
 			defer cancel()
-			st, err := svc.check(ctx, string(token))
+			st, err := egressproxy.CheckGitHub(ctx, string(value))
 			if err != nil {
 				return err
 			}
-			return reportStatus(cmd, what, st)
+			return reportStatus(cmd, token.what, st)
 		}, nil)}
-	cmd := &cobra.Command{Use: svc.use, Short: svc.short, Long: svc.long}
-	cmd.AddCommand(set, del, status)
+	cmd := &cobra.Command{Use: "github", Short: "The GitHub token for `gh` and Git over HTTPS", Long: egressGitHubLong}
+	cmd.AddCommand(newSetCommand("github", token), newDeleteCommand(token), status)
+	return cmd
+}
+
+func newClaudeCommand() *cobra.Command {
+	creds := []credential{
+		{kind: "oauth-token", what: "Claude OAuth token", secret: egressproxy.SecretClaudeOAuthToken,
+			source: "Get it from `claude setup-token` on the host; it uses your Claude subscription. In containers, set `CLAUDE_CODE_OAUTH_TOKEN` to any placeholder value."},
+		{kind: "api-key", what: "Claude API key", secret: egressproxy.SecretClaudeAPIKey,
+			source: "Create it in the Claude Console. In containers, set `ANTHROPIC_API_KEY` to any placeholder value."},
+	}
+	status := &cobra.Command{Use: "status", Short: "Show which Claude credentials are stored", Long: egressClaudeStatusLong, Args: cobra.NoArgs,
+		RunE: action(func(cmd *cobra.Command, args []string) error {
+			store := secrets.Open()
+			have, err := stored(store, creds...)
+			if err != nil {
+				return err
+			}
+			if err := output(cmd, map[string]any{"oauth_token": have["oauth-token"], "api_key": have["api-key"]}, func() {
+				for _, c := range creds {
+					state := "Not stored"
+					if have[c.kind] {
+						state = "Stored in " + store.Location() + "; not checked with Claude"
+					}
+					printStatus(cmd.OutOrStdout(), c.what, "", state)
+				}
+			}); err != nil {
+				return err
+			}
+			if !have["oauth-token"] && !have["api-key"] {
+				return errors.New("no Claude credential is stored; store one with: isodev egress-proxy claude set oauth-token")
+			}
+			return nil
+		}, nil)}
+	cmd := &cobra.Command{Use: "claude", Short: "The Claude OAuth token or API key for Claude Code", Long: egressClaudeLong}
+	cmd.AddCommand(newSetCommand("claude", creds...), newDeleteCommand(creds...), status)
 	return cmd
 }
 
 func newCodexCommand() *cobra.Command {
-	const what = "Codex login"
-	set := &cobra.Command{Use: "set-token", Short: "Store the Codex login read from standard input", Long: egressCodexSetLong, Args: cobra.NoArgs,
-		Example: "  isodev egress-proxy codex set-token < ~/.codex/auth.json",
-		RunE: action(func(cmd *cobra.Command, args []string) error {
-			if f, ok := cmd.InOrStdin().(*os.File); ok && term.IsTerminal(int(f.Fd())) {
-				return errors.New("pass Codex's auth.json on standard input: isodev egress-proxy codex set-token < ~/.codex/auth.json")
-			}
-			raw, err := io.ReadAll(io.LimitReader(cmd.InOrStdin(), 1<<20))
-			if err != nil {
-				return err
-			}
-			auth, err := egressproxy.ParseCodexAuth(raw)
-			if err != nil {
-				return err
-			}
-			data, err := auth.Marshal()
-			if err != nil {
-				return err
-			}
-			store := secrets.Open()
-			if err := store.Set("codex", data); err != nil {
-				return err
-			}
-			return output(cmd, map[string]any{"stored": true}, func() {
-				printStatus(cmd.OutOrStdout(), what, "", "Stored in "+store.Location())
-			})
-		}, nil)}
-	login := &cobra.Command{Use: "login", Short: "Log in to ChatGPT and store the login", Long: egressCodexLoginLong, Args: cobra.NoArgs, RunE: action(func(cmd *cobra.Command, args []string) error {
+	login := credential{kind: "oauth-login", what: "Codex login", secret: egressproxy.SecretCodexOAuthLogin}
+	key := credential{kind: "api-key", what: "OpenAI API key", secret: egressproxy.SecretCodexAPIKey,
+		source: "Create it on the OpenAI platform. In containers, set `OPENAI_API_KEY` to any placeholder value."}
+	oauthLogin := &cobra.Command{Use: "oauth-login", Short: "Log in to ChatGPT and store the login", Long: egressCodexLoginLong, Args: cobra.NoArgs, RunE: action(func(cmd *cobra.Command, args []string) error {
 		store := secrets.Open()
 		opts := egressproxy.LoginOptions{Out: cmd.ErrOrStderr(), OpenBrowser: egressproxy.OpenBrowser}
 		if noBrowser, _ := cmd.Flags().GetBool("no-browser"); noBrowser {
@@ -298,37 +330,138 @@ func newCodexCommand() *cobra.Command {
 		}
 		email, plan := auth.Describe()
 		return output(cmd, map[string]any{"logged_in": true, "email": email, "plan": plan}, func() {
-			printStatus(cmd.OutOrStdout(), what, email, "Stored in "+store.Location())
+			printStatus(cmd.OutOrStdout(), login.what, email, "Stored in "+store.Location())
 		})
 	}, nil)}
-	login.Flags().Bool("no-browser", false, "only print the login URL instead of also opening it in a browser")
-	del := &cobra.Command{Use: "delete-token", Short: "Delete the stored Codex login", Args: cobra.NoArgs, RunE: action(func(cmd *cobra.Command, args []string) error {
-		return deleteSecret(cmd, "codex", what)
-	}, nil)}
-	status := &cobra.Command{Use: "status", Short: "Check the stored Codex login with ChatGPT", Args: cobra.NoArgs,
-		Long: "Show the account of the stored Codex login and when its access token expires, and ask ChatGPT whether it accepts the token, directly and not through the proxy. An expired access token isn't checked: the running proxy refreshes it on the next request.",
+	oauthLogin.Flags().Bool("no-browser", false, "only print the login URL instead of also opening it in a browser")
+	status := &cobra.Command{Use: "status", Short: "Show the stored Codex credentials and check the login with ChatGPT", Long: egressCodexStatusLong, Args: cobra.NoArgs,
 		RunE: action(func(cmd *cobra.Command, args []string) error {
-			data, err := secrets.Open().Get("codex")
-			if errors.Is(err, secrets.ErrNotFound) {
-				return errors.New("no Codex login is stored; log in with: isodev egress-proxy codex login")
-			}
+			store := secrets.Open()
+			have, err := stored(store, login, key)
 			if err != nil {
 				return err
 			}
-			auth, err := egressproxy.ParseCodexAuth(data)
-			if err != nil {
+			result := map[string]any{"api_key": have["api-key"], "oauth_login": nil}
+			var st *egressproxy.Status
+			if have["oauth-login"] {
+				data, err := store.Get(login.secret)
+				if err != nil {
+					return err
+				}
+				auth, err := egressproxy.ParseCodexAuth(data)
+				if err != nil {
+					return err
+				}
+				ctx, cancel := statusContext(cmd)
+				defer cancel()
+				checked, err := egressproxy.CheckCodex(ctx, auth)
+				if err != nil {
+					return err
+				}
+				st = &checked
+				result["oauth_login"] = checked
+			}
+			if err := output(cmd, result, func() {
+				w := cmd.OutOrStdout()
+				switch {
+				case st == nil:
+					printStatus(w, login.what, "", "Not stored")
+				case st.Valid:
+					printStatus(w, login.what, "", "Valid: "+st.Detail)
+				default:
+					printStatus(w, login.what, "", "Refused: "+st.Detail)
+				}
+				if st != nil && st.Expires != "" {
+					fmt.Fprintf(w, "Access token expires: %s\n", st.Expires)
+				}
+				state := "Not stored"
+				if have["api-key"] {
+					state = "Stored in " + store.Location() + "; not checked with OpenAI"
+				}
+				printStatus(w, key.what, "", state)
+			}); err != nil {
 				return err
 			}
-			ctx, cancel := statusContext(cmd)
-			defer cancel()
-			st, err := egressproxy.CheckCodex(ctx, auth)
-			if err != nil {
-				return err
+			switch {
+			case st != nil && !st.Valid:
+				return errors.New("the Codex login was refused; log in again with: isodev egress-proxy codex oauth-login")
+			case st == nil && !have["api-key"]:
+				return errors.New("no Codex credential is stored; log in with: isodev egress-proxy codex oauth-login")
 			}
-			return reportStatus(cmd, what, st)
+			return nil
 		}, nil)}
-	cmd := &cobra.Command{Use: "codex", Short: "The Codex login of a ChatGPT subscription", Long: egressCodexLong}
-	cmd.AddCommand(login, set, del, status)
+	cmd := &cobra.Command{Use: "codex", Short: "The ChatGPT login or OpenAI API key for Codex", Long: egressCodexLong}
+	cmd.AddCommand(oauthLogin, newSetCommand("codex", key), newDeleteCommand(login, key), status)
+	return cmd
+}
+
+// apiKey returns the credential of the api_keys service called name.
+func apiKey(name string) (credential, error) {
+	cfg, err := config.Load()
+	if err != nil {
+		return credential{}, err
+	}
+	if _, ok := cfg.EgressProxy.APIKeys[name]; !ok {
+		return credential{}, fmt.Errorf("no service %q in egress_proxy.api_keys", name)
+	}
+	return credential{kind: name, what: "API key for " + name, secret: egressproxy.APIKeySecret(name)}, nil
+}
+
+func newAPIKeyCommand() *cobra.Command {
+	set := &cobra.Command{Use: "set NAME", Short: "Store the API key of a service read from standard input", Args: cobra.ExactArgs(1),
+		Long:    paragraphs("Read the API key of the service `NAME` from `egress_proxy.api_keys` from standard input and store it, replacing an earlier one.", setInputLong),
+		Example: "  isodev egress-proxy api-key set opencode-go",
+		RunE: action(func(cmd *cobra.Command, args []string) error {
+			c, err := apiKey(args[0])
+			if err != nil {
+				return err
+			}
+			return storeToken(cmd, c.what, c.secret)
+		}, nil)}
+	del := &cobra.Command{Use: "delete NAME", Short: "Delete the stored API key of a service", Args: cobra.ExactArgs(1), RunE: action(func(cmd *cobra.Command, args []string) error {
+		// A service removed from the configuration can still be cleaned up.
+		return deleteSecret(cmd, egressproxy.APIKeySecret(args[0]), "API key for "+args[0])
+	}, nil)}
+	status := &cobra.Command{Use: "status", Short: "Show which API keys are stored", Args: cobra.NoArgs,
+		Long: "List the services in `egress_proxy.api_keys` and whether a key is stored for each. The keys aren't sent anywhere.",
+		RunE: action(func(cmd *cobra.Command, args []string) error {
+			cfg, err := config.Load()
+			if err != nil {
+				return err
+			}
+			store := secrets.Open()
+			names := make([]string, 0, len(cfg.EgressProxy.APIKeys))
+			for name := range cfg.EgressProxy.APIKeys {
+				names = append(names, name)
+			}
+			sort.Strings(names)
+			type entry struct {
+				Service string `json:"service"`
+				Stored  bool   `json:"stored"`
+			}
+			entries := []entry{}
+			for _, name := range names {
+				_, err := store.Get(egressproxy.APIKeySecret(name))
+				if err != nil && !errors.Is(err, secrets.ErrNotFound) {
+					return err
+				}
+				entries = append(entries, entry{name, err == nil})
+			}
+			return output(cmd, entries, func() {
+				if len(entries) == 0 {
+					fmt.Fprintln(cmd.OutOrStdout(), "No services are configured in egress_proxy.api_keys.")
+				}
+				for _, e := range entries {
+					state := "Not stored"
+					if e.Stored {
+						state = "Stored"
+					}
+					printStatus(cmd.OutOrStdout(), "API key", e.Service, state)
+				}
+			})
+		}, nil)}
+	cmd := &cobra.Command{Use: "api-key", Short: "API keys of the services in `egress_proxy.api_keys`", Long: egressAPIKeyLong}
+	cmd.AddCommand(set, del, status)
 	return cmd
 }
 

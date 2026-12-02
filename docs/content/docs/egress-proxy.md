@@ -8,8 +8,9 @@ The egress proxy keeps credentials out of containers. It runs on the host, and c
 It is optional and handles:
 
 - **GitHub:** a token for `gh` and Git over HTTPS.
-- **Claude Code:** the subscription token from `claude setup-token`.
-- **Codex:** a ChatGPT subscription login.
+- **Claude Code:** the subscription token from `claude setup-token`, or an API key.
+- **Codex:** a ChatGPT subscription login, or an OpenAI API key.
+- **Other API keys:** any service that takes a key in a header, such as OpenCode Go.
 - **Git commit signing:** with an SSH key, and only signing.
 - **OAuth services:** any service that takes an OAuth access token, such as an AI gateway.
 
@@ -46,7 +47,7 @@ Then start the proxy, store the credentials you want, and recreate your containe
 
 ```sh
 isodev egress-proxy install    # Start the proxy now and every time you log in
-isodev egress-proxy github set-token
+isodev egress-proxy github set token
 isodev up --recreate
 isodev exec gh auth status
 ```
@@ -62,41 +63,85 @@ Commands that read a credential take it from standard input, never from an argum
 ### GitHub
 
 ```sh
-isodev egress-proxy github set-token    # Paste the token at the prompt
+isodev egress-proxy github set token    # Paste the token at the prompt
 isodev egress-proxy github status       # Ask GitHub who the token belongs to
-isodev egress-proxy github delete-token
+isodev egress-proxy github delete token
 ```
 
-Use a [fine-grained personal access token](https://github.com/settings/personal-access-tokens) limited to the repositories and permissions the containers need. The proxy adds it to requests to `github.com`, `gist.github.com`, `api.github.com` and `uploads.github.com`.
+Use a [fine-grained personal access token](https://github.com/settings/personal-access-tokens) limited to the repositories and permissions the containers need. The proxy adds it to every request to `github.com`, `gist.github.com`, `api.github.com` and `uploads.github.com`.
 
 `gh` refuses to run without a token, so the example sets `GH_TOKEN` to a placeholder. Git needs no credential helper: use HTTPS remotes.
 
 ### Claude Code
 
+The proxy holds a subscription token, an API key, or both:
+
 ```sh
-claude setup-token                      # On the host; prints a subscription token
-isodev egress-proxy claude set-token
-isodev egress-proxy claude status       # Whether a token is stored
+claude setup-token                              # On the host; prints a subscription token
+isodev egress-proxy claude set oauth-token
+isodev egress-proxy claude set api-key          # Or an API key from the Claude Console
+isodev egress-proxy claude status               # Which of them are stored
+isodev egress-proxy claude delete oauth-token
 ```
 
-The proxy adds the token to requests to `api.anthropic.com`. Claude Code only uses a subscription when it has an OAuth token, so the example sets `CLAUDE_CODE_OAUTH_TOKEN` to a placeholder.
+Claude Code in the container decides which one a request uses, by the placeholder you give it:
 
-The token is only ever sent by Claude Code itself: the proxy adds it to Claude Code's own requests, and Isodev never calls the Claude API with it. That is why `claude status` only says whether a token is stored. To see whether it works, run `isodev exec claude`.
+| In the container | Claude Code sends | The proxy replaces it with |
+| --- | --- | --- |
+| `CLAUDE_CODE_OAUTH_TOKEN` | `Authorization` | the OAuth token |
+| `ANTHROPIC_API_KEY` | `X-Api-Key` | the API key |
+
+The example sets `CLAUDE_CODE_OAUTH_TOKEN`. Set only one of the two: with both, Claude Code picks one itself.
+
+The credentials are only ever sent by Claude Code: the proxy replaces them in Claude Code's own requests to `api.anthropic.com`, and Isodev never calls the Claude API with them. That is why `claude status` only says what is stored. To see whether a credential works, run `isodev exec claude`.
 
 ### Codex
 
+The proxy holds a ChatGPT subscription login, an OpenAI API key, or both:
+
 ```sh
-isodev egress-proxy codex login         # Opens the ChatGPT login in your browser
+isodev egress-proxy codex oauth-login           # Opens the ChatGPT login in your browser
+isodev egress-proxy codex set api-key           # Or an API key from the OpenAI platform
 isodev egress-proxy codex status
+isodev egress-proxy codex delete oauth-login
 ```
 
-`login` signs in the way `codex login` does and stores the result in the Keychain; nothing is written to `~/.codex`. It listens on `localhost:1455` until ChatGPT redirects back, which is the port Codex itself uses, so don't log in with both at once.
+**With a subscription,** `oauth-login` signs in the way `codex login` does and stores the result in the Keychain; nothing is written to `~/.codex`. It listens on `localhost:1455` until ChatGPT redirects back, which is the port Codex itself uses, so don't log in with both at once.
 
-A ChatGPT login is not one token but a set: an access token, an ID token, and a refresh token that changes every time it is used. That is why the proxy has a login of its own. If it shared one with Codex on the host, whichever refreshed second would be logged out. For the same reason, `codex set-token`, which reads an existing `auth.json` from standard input, is only for a login that nothing else uses.
+A ChatGPT login is not one token but a set: an access token, an ID token, and a refresh token that changes every time it is used. That is why the proxy has a login of its own. If it shared one with Codex on the host, whichever refreshed second would be logged out.
 
 The proxy refreshes the login and adds it to requests to `chatgpt.com`. The `on_create` script downloads an `auth.json` for the container that names the same account but whose tokens have no signature, so they authenticate nothing. When Codex in the container refreshes them, the proxy answers instead of OpenAI.
 
-API keys aren't supported.
+**With an API key,** set `OPENAI_API_KEY` in the container to a placeholder. Codex sends it to `api.openai.com`, and the proxy replaces it with the stored key.
+
+### Other API keys
+
+For any other service that takes an API key, list its hosts and the headers that carry the key in `egress_proxy.api_keys`. This is [OpenCode Go](https://opencode.ai/docs/go/), which takes its key as a bearer token for some models and in `X-Api-Key` for others:
+
+```yaml
+egress_proxy:
+  enabled: true
+  api_keys:
+    opencode-go:
+      hosts: [opencode.ai]
+      replace:
+        - header: Authorization
+          format: "Bearer {token}"
+        - header: X-Api-Key
+environment:
+  OPENCODE_API_KEY: isodev-egress-proxy   # A placeholder
+```
+
+```sh
+isodev egress-proxy ca rotate               # The CA must cover the new host
+isodev egress-proxy api-key set opencode-go
+isodev egress-proxy api-key status
+isodev up --recreate
+```
+
+The proxy replaces a listed header only in requests that already carry it, whatever its value. So the client decides how it authenticates, and a request without a credential, such as loading a public page on the same host, doesn't get your key. If a request carries the header and no key is stored, it fails with a message that says what to run.
+
+`format` defaults to `{token}`, the key alone. GitHub, Claude and Codex have their own commands, and their hosts can't be listed here.
 
 ### Commit signing
 

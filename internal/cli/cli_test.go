@@ -265,35 +265,69 @@ func runCLI(t *testing.T, stdin string, args ...string) (string, error) {
 }
 
 func TestEgressProxySecrets(t *testing.T) {
-	testutil.Config(t, "egress_proxy:\n  oauth:\n    gateway:\n      hosts: [gateway.example.com]\n      issuer: https://login.example.com\n      client_id: xyz\n      redirect_url: http://localhost:9876/callback\n")
+	testutil.Config(t, "egress_proxy:\n  oauth:\n    gateway:\n      hosts: [gateway.example.com]\n      issuer: https://login.example.com\n      client_id: xyz\n      redirect_url: http://localhost:9876/callback\n  api_keys:\n    opencode-go:\n      hosts: [opencode.ai]\n      replace:\n        - header: Authorization\n          format: Bearer {token}\n        - header: X-Api-Key\n")
 	secretFile := func(name string) string { return filepath.Join(paths.SecretsDir(), name) }
 
 	// Tokens come from standard input and are stored without the newline.
-	if _, err := runCLI(t, "ghp_token\n", "egress-proxy", "github", "set-token"); err != nil {
+	if _, err := runCLI(t, "ghp_token\n", "egress-proxy", "github", "set", "token"); err != nil {
 		t.Fatal(err)
 	}
-	if data, err := os.ReadFile(secretFile("github")); err != nil || string(data) != "ghp_token" {
+	if data, err := os.ReadFile(secretFile("github-token")); err != nil || string(data) != "ghp_token" {
 		t.Fatalf("stored token = %q, %v", data, err)
 	}
-	if info, _ := os.Stat(secretFile("github")); info.Mode().Perm() != 0600 {
+	if info, _ := os.Stat(secretFile("github-token")); info.Mode().Perm() != 0600 {
 		t.Errorf("token file mode = %o", info.Mode().Perm())
 	}
 	for _, input := range []string{"", "two tokens"} {
-		if _, err := runCLI(t, input, "egress-proxy", "claude", "set-token"); err == nil {
-			t.Errorf("set-token accepted %q", input)
+		if _, err := runCLI(t, input, "egress-proxy", "claude", "set", "oauth-token"); err == nil {
+			t.Errorf("set accepted %q", input)
 		}
 	}
-	if out, err := runCLI(t, "", "egress-proxy", "github", "delete-token"); err != nil || !strings.Contains(out, "Deleted") {
-		t.Fatalf("delete-token: %q, %v", out, err)
+	if out, err := runCLI(t, "", "egress-proxy", "github", "delete", "token"); err != nil || !strings.Contains(out, "Deleted") {
+		t.Fatalf("delete token: %q, %v", out, err)
 	}
-	if _, err := os.Stat(secretFile("github")); !os.IsNotExist(err) {
+	if _, err := os.Stat(secretFile("github-token")); !os.IsNotExist(err) {
 		t.Error("the token file still exists")
 	}
-	if _, err := runCLI(t, "", "egress-proxy", "github", "status"); err == nil || !strings.Contains(err.Error(), "set-token") {
+	if _, err := runCLI(t, "", "egress-proxy", "github", "status"); err == nil || !strings.Contains(err.Error(), "github set token") {
 		t.Errorf("status without a token: %v", err)
 	}
-	if _, err := runCLI(t, `{"OPENAI_API_KEY":"sk-x"}`, "egress-proxy", "codex", "set-token"); err == nil {
-		t.Error("codex set-token accepted an API key login")
+
+	// Codex: an API key is stored and reported; nothing stored is an error.
+	if _, err := runCLI(t, "", "egress-proxy", "codex", "status"); err == nil || !strings.Contains(err.Error(), "oauth-login") {
+		t.Errorf("codex status with nothing stored: %v", err)
+	}
+	if _, err := runCLI(t, "sk-openai\n", "egress-proxy", "codex", "set", "api-key"); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(secretFile("codex-api-key")); string(data) != "sk-openai" {
+		t.Errorf("stored OpenAI key = %q", data)
+	}
+	if out, err := runCLI(t, "", "egress-proxy", "codex", "status"); err != nil || !strings.Contains(out, "Codex login  Not stored") || !strings.Contains(out, "OpenAI API key  Stored") {
+		t.Errorf("codex status: %q, %v", out, err)
+	}
+	if _, err := runCLI(t, "", "egress-proxy", "codex", "delete", "api-key"); err != nil {
+		t.Fatal(err)
+	}
+
+	// api_keys services are set by name, and only if configured.
+	if _, err := runCLI(t, "key\n", "egress-proxy", "api-key", "set", "missing"); err == nil {
+		t.Error("api-key set accepted an unknown service")
+	}
+	if out, err := runCLI(t, "", "egress-proxy", "api-key", "status"); err != nil || !strings.Contains(out, "opencode-go  Not stored") {
+		t.Errorf("api-key status: %q, %v", out, err)
+	}
+	if _, err := runCLI(t, "go-key\n", "egress-proxy", "api-key", "set", "opencode-go"); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(secretFile("api-key-opencode-go")); string(data) != "go-key" {
+		t.Errorf("stored api key = %q", data)
+	}
+	if out, err := runCLI(t, "", "egress-proxy", "api-key", "status"); err != nil || !strings.Contains(out, "opencode-go  Stored") {
+		t.Errorf("api-key status: %q, %v", out, err)
+	}
+	if _, err := runCLI(t, "", "egress-proxy", "api-key", "delete", "opencode-go"); err != nil {
+		t.Fatal(err)
 	}
 
 	// The exported certificate is public and limited to the proxied hosts.
@@ -364,13 +398,19 @@ func TestEgressProxyClaudeStatusIsLocal(t *testing.T) {
 	if _, err := runCLI(t, "", "egress-proxy", "claude", "status"); err == nil {
 		t.Fatal("status succeeded without a token")
 	}
-	if _, err := runCLI(t, "sk-ant-oat01-test\n", "egress-proxy", "claude", "set-token"); err != nil {
+	if _, err := runCLI(t, "sk-ant-api-test\n", "egress-proxy", "claude", "set", "api-key"); err != nil {
 		t.Fatal(err)
 	}
 	// With no network access to rely on, this only passes if nothing is sent.
 	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1")
 	out, err := runCLI(t, "", "egress-proxy", "claude", "status")
-	if err != nil || !strings.Contains(out, "Stored") || !strings.Contains(out, "not checked") {
+	if err != nil || !strings.Contains(out, "Claude OAuth token  Not stored") || !strings.Contains(out, "Claude API key  Stored") || !strings.Contains(out, "not checked") {
 		t.Fatalf("status: %q, %v", out, err)
+	}
+	if _, err := runCLI(t, "", "egress-proxy", "claude", "delete", "api-key"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runCLI(t, "", "egress-proxy", "claude", "status"); err == nil {
+		t.Fatal("status succeeded after the only credential was deleted")
 	}
 }

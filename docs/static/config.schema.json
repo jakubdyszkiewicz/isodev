@@ -2,6 +2,31 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://isodev.dyszkiewicz.me/config.schema.json",
   "$defs": {
+    "APIKey": {
+      "properties": {
+        "hosts": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Hosts whose HTTPS requests get the key, such as `opencode.ai`. Each host belongs to one service. After changing hosts, replace the CA with `isodev egress-proxy ca rotate`."
+        },
+        "replace": {
+          "items": {
+            "$ref": "#/$defs/HeaderFormat"
+          },
+          "type": "array",
+          "description": "The headers that can carry the key. A header is replaced only in requests that already have it, whatever its value, so a client chooses how it authenticates and requests without a credential stay that way. List several when a service takes the key in different headers, such as `Authorization` for one API and `X-Api-Key` for another."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "hosts",
+        "replace"
+      ],
+      "description": "APIKey is a service whose requests carry a stored key."
+    },
     "Build": {
       "properties": {
         "context": {
@@ -81,6 +106,13 @@
           "type": "object",
           "description": "OAuth services, by name. For each, `isodev egress-proxy oauth login NAME` signs you in with the authorization code flow and PKCE, and the proxy adds the access token to requests to the service's hosts, refreshing it when it expires. Names use lowercase letters, digits and `-`."
         },
+        "api_keys": {
+          "additionalProperties": {
+            "$ref": "#/$defs/APIKey"
+          },
+          "type": "object",
+          "description": "API keys for other services, by name. Store each key with `isodev egress-proxy api-key set NAME`. The proxy replaces the key in the headers that a container's request carries, so the container only needs a placeholder. GitHub, Claude and Codex have commands of their own and can't be listed here. Names use lowercase letters, digits and `-`."
+        },
         "credential_helpers": {
           "additionalProperties": {
             "$ref": "#/$defs/CredentialHelper"
@@ -122,6 +154,25 @@
       "additionalProperties": false,
       "type": "object",
       "description": "GitWorktree configures how linked Git worktrees work in containers."
+    },
+    "HeaderFormat": {
+      "properties": {
+        "header": {
+          "type": "string",
+          "description": "Header name, such as `Authorization` or `X-Api-Key`."
+        },
+        "format": {
+          "type": "string",
+          "description": "Header value, where `{token}` is replaced with the key, such as `Bearer {token}`.",
+          "default": "{token}"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "header"
+      ],
+      "description": "HeaderFormat is a header that carries a key, and how."
     },
     "Inject": {
       "properties": {

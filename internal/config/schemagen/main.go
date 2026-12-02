@@ -71,6 +71,8 @@ func reflectSchema() (*jsonschema.Schema, error) {
 	setDefault(inject, "header", config.DefaultInjectHeader)
 	setDefault(inject, "format", config.DefaultInjectFormat)
 	setDefault(definition(s, egress.Properties.Value("credential_helpers").AdditionalProperties), "approval", config.ApprovalPrompt)
+	apiKey := definition(s, egress.Properties.Value("api_keys").AdditionalProperties)
+	setDefault(definition(s, apiKey.Properties.Value("replace").Items), "format", config.DefaultAPIKeyFormat)
 	return s, nil
 }
 

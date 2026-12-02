@@ -64,7 +64,7 @@ func ParseCodexAuth(data []byte) (CodexAuth, error) {
 		}
 	}
 	if a.Tokens.AccessToken == "" || a.Tokens.RefreshToken == "" {
-		return a, errors.New("this auth.json has no ChatGPT login; log in with `codex login` and choose ChatGPT. API keys aren't supported")
+		return a, errors.New("the stored Codex login has no ChatGPT tokens")
 	}
 	return a, nil
 }
@@ -204,7 +204,7 @@ func refreshCodex(ctx context.Context, client *http.Client, a CodexAuth) (CodexA
 	if resp.StatusCode != http.StatusOK {
 		err := fmt.Errorf("refresh the Codex login: %s", resp.Status)
 		if resp.StatusCode >= 400 && resp.StatusCode < 500 {
-			return a, rejectedError{err.Error() + "; log in again with: isodev egress-proxy codex login"}
+			return a, rejectedError{err.Error() + "; log in again with: isodev egress-proxy codex oauth-login"}
 		}
 		return a, err
 	}

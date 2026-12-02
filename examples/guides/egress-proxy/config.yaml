@@ -10,6 +10,8 @@ environment:
   # Placeholders: the tools insist on having a token, and the proxy replaces
   # whatever they send.
   GH_TOKEN: isodev-egress-proxy
+  # Claude Code with a subscription. For an API key, set ANTHROPIC_API_KEY
+  # instead, not both.
   CLAUDE_CODE_OAUTH_TOKEN: isodev-egress-proxy
   # Tools that bring their own certificate list read the system's instead,
   # which trust-ca.sh adds the proxy's CA to.

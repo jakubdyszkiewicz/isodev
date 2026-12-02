@@ -368,9 +368,9 @@ isodev integration zed install-task [flags]
 
 ## `isodev egress-proxy`
 
-The egress proxy runs on the host and adds credentials to HTTPS requests from containers, so that containers hold no credentials: a GitHub token, a Claude subscription token, a Codex login, and logins of OAuth services from `egress_proxy.oauth`. It also signs Git commits with an SSH key. Connections to all other hosts pass through it unread.
+The egress proxy runs on the host and adds credentials to HTTPS requests from containers, so that containers hold no credentials: a GitHub token, Claude and Codex subscriptions or API keys, API keys of other services from `egress_proxy.api_keys`, and logins of OAuth services from `egress_proxy.oauth`. It also signs Git commits with an SSH key. Connections to all other hosts pass through it unread.
 
-Credentials are stored in the macOS Keychain, in items that only Isodev reads without macOS asking you, or on Linux in files only you can read in `~/.config/isodev/secrets/`. Enter them with the `set-token`, `import-key` and `login` commands.
+Credentials are stored in the macOS Keychain, in items that only Isodev reads without macOS asking you, or on Linux in files only you can read in `~/.config/isodev/secrets/`. Enter them with the `set`, `oauth-login`, `import-key` and `login` commands.
 
 Run the proxy with `serve`, or `install` it to start when you log in, and set `egress_proxy.enabled: true` so that new containers use it. Setup guide: https://isodev.dyszkiewicz.me/docs/egress-proxy/
 
@@ -380,12 +380,13 @@ Run the proxy with `serve`, or `install` it to start when you log in, and set `e
 - [`install`](#isodev-egress-proxy-install): Start the egress proxy when you log in
 - [`uninstall`](#isodev-egress-proxy-uninstall): Stop the egress proxy and no longer start it when you log in
 - [`github`](#isodev-egress-proxy-github): The GitHub token for `gh` and Git over HTTPS
-- [`claude`](#isodev-egress-proxy-claude): The Claude subscription token from `claude setup-token`
-- [`codex`](#isodev-egress-proxy-codex): The Codex login of a ChatGPT subscription
-- [`ca`](#isodev-egress-proxy-ca): The certificate authority that containers trust
-- [`ssh`](#isodev-egress-proxy-ssh): The SSH key that signs Git commits
+- [`claude`](#isodev-egress-proxy-claude): The Claude OAuth token or API key for Claude Code
+- [`codex`](#isodev-egress-proxy-codex): The ChatGPT login or OpenAI API key for Codex
+- [`api-key`](#isodev-egress-proxy-api-key): API keys of the services in `egress_proxy.api_keys`
 - [`oauth`](#isodev-egress-proxy-oauth): Logins of the OAuth services in `egress_proxy.oauth`
+- [`ssh`](#isodev-egress-proxy-ssh): The SSH key that signs Git commits
 - [`credential-helper`](#isodev-egress-proxy-credential-helper): Host commands whose output containers can request
+- [`ca`](#isodev-egress-proxy-ca): The certificate authority that containers trust
 - [`auth`](#isodev-egress-proxy-auth): The tokens that containers authenticate to the proxy with
 
 ### `isodev egress-proxy serve`
@@ -412,7 +413,7 @@ isodev egress-proxy install
 
 ### `isodev egress-proxy uninstall`
 
-Stop the egress proxy service and remove its definition. Stored credentials stay; delete them with the `delete-token`, `delete-key` and `logout` commands.
+Stop the egress proxy service and remove its definition. Stored credentials stay; delete them with the `delete`, `delete-key` and `logout` commands.
 
 ```text
 isodev egress-proxy uninstall
@@ -420,42 +421,60 @@ isodev egress-proxy uninstall
 
 ### `isodev egress-proxy github`
 
-The proxy adds the token to requests to `github.com`, `gist.github.com`, `api.github.com` and `uploads.github.com`, replacing any `Authorization` header from the container. `gh` and Git over HTTPS then work in containers without a token.
+The proxy adds the token to every request to `github.com`, `gist.github.com`, `api.github.com` and `uploads.github.com`, replacing any `Authorization` header from the container. `gh` and Git over HTTPS then work in containers without a token.
 
 `gh` refuses to run without a token of its own, so set `GH_TOKEN` in the container to any placeholder value.
 
 **Commands:**
 
-- [`set-token`](#isodev-egress-proxy-github-set-token): Store the GitHub token read from standard input
-- [`delete-token`](#isodev-egress-proxy-github-delete-token): Delete the stored GitHub token
+- [`set`](#isodev-egress-proxy-github-set): Store a credential read from standard input
+- [`delete`](#isodev-egress-proxy-github-delete): Delete a stored credential
 - [`status`](#isodev-egress-proxy-github-status): Check the stored GitHub token with GitHub
 
-### `isodev egress-proxy github set-token`
+### `isodev egress-proxy github set`
 
-Read the GitHub token from standard input and store it, replacing an earlier one. On a terminal, paste the token at the prompt, where it isn't shown; otherwise pipe it in. Don't pass the token as an argument: arguments are visible to other processes and end up in shell history.
+Store a credential read from standard input
+
+**Commands:**
+
+- [`token`](#isodev-egress-proxy-github-set-token): Store the GitHub token read from standard input
+
+### `isodev egress-proxy github set token`
+
+Read the GitHub token from standard input and store it, replacing an earlier one. Use a fine-grained personal access token limited to the repositories and permissions the containers need.
+
+On a terminal, paste it at the prompt, where it isn't shown; otherwise pipe it in. Don't pass it as an argument: arguments are visible to other processes and end up in shell history.
 
 ```text
-isodev egress-proxy github set-token
+isodev egress-proxy github set token
 ```
 
 **Examples:**
 
 ```sh
-isodev egress-proxy github set-token
-pbpaste | isodev egress-proxy github set-token
+isodev egress-proxy github set token
+pbpaste | isodev egress-proxy github set token
 ```
 
-### `isodev egress-proxy github delete-token`
+### `isodev egress-proxy github delete`
+
+Delete a stored credential
+
+**Commands:**
+
+- [`token`](#isodev-egress-proxy-github-delete-token): Delete the stored GitHub token
+
+### `isodev egress-proxy github delete token`
 
 Delete the stored GitHub token
 
 ```text
-isodev egress-proxy github delete-token
+isodev egress-proxy github delete token
 ```
 
 ### `isodev egress-proxy github status`
 
-Send a request to GitHub with the stored token, directly and not through the proxy, and report whether it was accepted. The command fails if no token is stored or the token is refused.
+Send a request to GitHub with the stored token, directly and not through the proxy, and report who it belongs to. The command fails if no token is stored or the token is refused.
 
 ```text
 isodev egress-proxy github status
@@ -463,44 +482,89 @@ isodev egress-proxy github status
 
 ### `isodev egress-proxy claude`
 
-The proxy adds the token from `claude setup-token`, which uses your Claude subscription, to requests to `api.anthropic.com`, replacing any `Authorization` header and removing `X-Api-Key`.
+The proxy holds two kinds of Claude credential, and you can store either or both: the OAuth token from `claude setup-token`, which uses your Claude subscription, and an API key.
 
-Claude Code only sends subscription requests when it has an OAuth token, so set `CLAUDE_CODE_OAUTH_TOKEN` in the container to any placeholder value.
+Claude Code decides which one a request uses. With `CLAUDE_CODE_OAUTH_TOKEN` set in the container, it sends an `Authorization` header, which the proxy replaces with the OAuth token. With `ANTHROPIC_API_KEY` set, it sends `X-Api-Key`, which the proxy replaces with the API key. Set the one you want to any placeholder value. Requests to `api.anthropic.com` without either header are forwarded as they are.
 
-Isodev itself never calls the Claude API with the token. Only Claude Code's own requests carry it, so `status` reports whether a token is stored, not whether it is valid.
+Isodev itself never calls the Claude API with these credentials. Only Claude Code's own requests carry them.
 
 **Commands:**
 
-- [`set-token`](#isodev-egress-proxy-claude-set-token): Store the Claude token read from standard input
-- [`delete-token`](#isodev-egress-proxy-claude-delete-token): Delete the stored Claude token
-- [`status`](#isodev-egress-proxy-claude-status): Show whether a Claude token is stored
+- [`set`](#isodev-egress-proxy-claude-set): Store a credential read from standard input
+- [`delete`](#isodev-egress-proxy-claude-delete): Delete a stored credential
+- [`status`](#isodev-egress-proxy-claude-status): Show which Claude credentials are stored
 
-### `isodev egress-proxy claude set-token`
+### `isodev egress-proxy claude set`
 
-Read the Claude token from standard input and store it, replacing an earlier one. On a terminal, paste the token at the prompt, where it isn't shown; otherwise pipe it in. Don't pass the token as an argument: arguments are visible to other processes and end up in shell history.
+Store a credential read from standard input
+
+**Commands:**
+
+- [`oauth-token`](#isodev-egress-proxy-claude-set-oauth-token): Store the Claude OAuth token read from standard input
+- [`api-key`](#isodev-egress-proxy-claude-set-api-key): Store the Claude API key read from standard input
+
+### `isodev egress-proxy claude set oauth-token`
+
+Read the Claude OAuth token from standard input and store it, replacing an earlier one. Get it from `claude setup-token` on the host; it uses your Claude subscription. In containers, set `CLAUDE_CODE_OAUTH_TOKEN` to any placeholder value.
+
+On a terminal, paste it at the prompt, where it isn't shown; otherwise pipe it in. Don't pass it as an argument: arguments are visible to other processes and end up in shell history.
 
 ```text
-isodev egress-proxy claude set-token
+isodev egress-proxy claude set oauth-token
 ```
 
 **Examples:**
 
 ```sh
-isodev egress-proxy claude set-token
-pbpaste | isodev egress-proxy claude set-token
+isodev egress-proxy claude set oauth-token
+pbpaste | isodev egress-proxy claude set oauth-token
 ```
 
-### `isodev egress-proxy claude delete-token`
+### `isodev egress-proxy claude set api-key`
 
-Delete the stored Claude token
+Read the Claude API key from standard input and store it, replacing an earlier one. Create it in the Claude Console. In containers, set `ANTHROPIC_API_KEY` to any placeholder value.
+
+On a terminal, paste it at the prompt, where it isn't shown; otherwise pipe it in. Don't pass it as an argument: arguments are visible to other processes and end up in shell history.
 
 ```text
-isodev egress-proxy claude delete-token
+isodev egress-proxy claude set api-key
+```
+
+**Examples:**
+
+```sh
+isodev egress-proxy claude set api-key
+pbpaste | isodev egress-proxy claude set api-key
+```
+
+### `isodev egress-proxy claude delete`
+
+Delete a stored credential
+
+**Commands:**
+
+- [`oauth-token`](#isodev-egress-proxy-claude-delete-oauth-token): Delete the stored Claude OAuth token
+- [`api-key`](#isodev-egress-proxy-claude-delete-api-key): Delete the stored Claude API key
+
+### `isodev egress-proxy claude delete oauth-token`
+
+Delete the stored Claude OAuth token
+
+```text
+isodev egress-proxy claude delete oauth-token
+```
+
+### `isodev egress-proxy claude delete api-key`
+
+Delete the stored Claude API key
+
+```text
+isodev egress-proxy claude delete api-key
 ```
 
 ### `isodev egress-proxy claude status`
 
-Report whether a Claude token is stored, and fail if none is. The token isn't sent anywhere: Isodev never contacts Claude with it, so this can't tell whether the token is still valid. To find out, run the client in a container.
+Report which Claude credentials are stored, and fail if none is. They aren't sent anywhere: Isodev never contacts Claude with them, so this can't tell whether they are still valid. To find out, run Claude Code in a container.
 
 ```text
 isodev egress-proxy claude status
@@ -508,101 +572,173 @@ isodev egress-proxy claude status
 
 ### `isodev egress-proxy codex`
 
-A ChatGPT subscription login for Codex is not one token but a set: an access token, an ID token, and a refresh token that changes every time it is used. `login` signs in and stores the set. The proxy refreshes it, and adds the access token and account to requests to `chatgpt.com`.
+The proxy holds two kinds of Codex credential, and you can store either or both: a ChatGPT subscription login, from `oauth-login`, and an OpenAI API key.
 
-Containers get an `auth.json` with the same account but tokens that authenticate nothing, from the proxy's `/codex/auth.json` endpoint. When Codex in a container refreshes them, the proxy answers the request itself.
+A ChatGPT login is not one token but a set: an access token, an ID token, and a refresh token that changes every time it is used. The proxy refreshes it, and adds the access token and account to requests to `chatgpt.com`. Containers get an `auth.json` with the same account but tokens that authenticate nothing, from the proxy's `/codex/auth.json` endpoint. When Codex in a container refreshes them, the proxy answers the request itself.
+
+With `OPENAI_API_KEY` set in the container to any placeholder value, Codex sends it to `api.openai.com` in an `Authorization` header, which the proxy replaces with the stored API key.
 
 **Commands:**
 
-- [`login`](#isodev-egress-proxy-codex-login): Log in to ChatGPT and store the login
-- [`set-token`](#isodev-egress-proxy-codex-set-token): Store the Codex login read from standard input
-- [`delete-token`](#isodev-egress-proxy-codex-delete-token): Delete the stored Codex login
-- [`status`](#isodev-egress-proxy-codex-status): Check the stored Codex login with ChatGPT
+- [`oauth-login`](#isodev-egress-proxy-codex-oauth-login): Log in to ChatGPT and store the login
+- [`set`](#isodev-egress-proxy-codex-set): Store a credential read from standard input
+- [`delete`](#isodev-egress-proxy-codex-delete): Delete a stored credential
+- [`status`](#isodev-egress-proxy-codex-status): Show the stored Codex credentials and check the login with ChatGPT
 
-### `isodev egress-proxy codex login`
+### `isodev egress-proxy codex oauth-login`
 
-Log in to ChatGPT the way `codex login` does, and store the login, replacing an earlier one. Isodev prints the login URL, opens it in your browser, and listens on `localhost:1455`, the address registered for Codex, until ChatGPT redirects back. It waits up to five minutes. Nothing is written to `~/.codex`, so this login is separate from Codex's own on the host.
+Log in to ChatGPT the way `codex login` does, and store the login, replacing an earlier one. Isodev prints the login URL, opens it in your browser, and listens on `localhost:1455`, the address registered for Codex, until ChatGPT redirects back. It waits up to five minutes. Nothing is written to `~/.codex`, so this login is separate from Codex's own on the host. That matters: a refresh token works once, so a login shared with Codex on the host would be logged out as soon as either side refreshed it.
 
 Codex on the host uses the same port to log in, so don't run both at once. When Isodev runs on another machine, forward the port first, for example with `ssh -L 1455:localhost:1455 HOST`, and open the printed URL in your local browser.
 
 ```text
-isodev egress-proxy codex login [flags]
+isodev egress-proxy codex oauth-login [flags]
 ```
 
 **Flags:**
 
 - `--no-browser`: only print the login URL instead of also opening it in a browser
 
-### `isodev egress-proxy codex set-token`
+### `isodev egress-proxy codex set`
 
-Read a Codex `auth.json` with a ChatGPT login from standard input and store it, replacing an earlier one. Prefer `login`; this is for a login made elsewhere.
+Store a credential read from standard input
 
-Don't pass the `auth.json` that Codex on the host uses. A refresh token works once, so whichever of the two refreshed second would be logged out. Log in to a separate directory, store the result, and delete it: `CODEX_HOME=$(mktemp -d) codex login`, then pass that directory's `auth.json` to this command.
+**Commands:**
+
+- [`api-key`](#isodev-egress-proxy-codex-set-api-key): Store the OpenAI API key read from standard input
+
+### `isodev egress-proxy codex set api-key`
+
+Read the OpenAI API key from standard input and store it, replacing an earlier one. Create it on the OpenAI platform. In containers, set `OPENAI_API_KEY` to any placeholder value.
+
+On a terminal, paste it at the prompt, where it isn't shown; otherwise pipe it in. Don't pass it as an argument: arguments are visible to other processes and end up in shell history.
 
 ```text
-isodev egress-proxy codex set-token
+isodev egress-proxy codex set api-key
 ```
 
 **Examples:**
 
 ```sh
-isodev egress-proxy codex set-token < ~/.codex/auth.json
+isodev egress-proxy codex set api-key
+pbpaste | isodev egress-proxy codex set api-key
 ```
 
-### `isodev egress-proxy codex delete-token`
+### `isodev egress-proxy codex delete`
+
+Delete a stored credential
+
+**Commands:**
+
+- [`oauth-login`](#isodev-egress-proxy-codex-delete-oauth-login): Delete the stored Codex login
+- [`api-key`](#isodev-egress-proxy-codex-delete-api-key): Delete the stored OpenAI API key
+
+### `isodev egress-proxy codex delete oauth-login`
 
 Delete the stored Codex login
 
 ```text
-isodev egress-proxy codex delete-token
+isodev egress-proxy codex delete oauth-login
+```
+
+### `isodev egress-proxy codex delete api-key`
+
+Delete the stored OpenAI API key
+
+```text
+isodev egress-proxy codex delete api-key
 ```
 
 ### `isodev egress-proxy codex status`
 
-Show the account of the stored Codex login and when its access token expires, and ask ChatGPT whether it accepts the token, directly and not through the proxy. An expired access token isn't checked: the running proxy refreshes it on the next request.
+Show the account of the stored ChatGPT login and when its access token expires, and ask ChatGPT whether it accepts the token, directly and not through the proxy. An expired access token isn't checked: the running proxy refreshes it on the next request. For the API key, report only whether one is stored. The command fails if nothing is stored or the login is refused.
 
 ```text
 isodev egress-proxy codex status
 ```
 
-### `isodev egress-proxy ca`
+### `isodev egress-proxy api-key`
 
-To add credentials, the proxy decrypts HTTPS requests to the hosts it has credentials for, and presents certificates signed by its own certificate authority (CA). Containers must trust the CA certificate.
+For a service that takes an API key, list its hosts and the headers that carry the key in `egress_proxy.api_keys`, and store the key with `set`. Containers then only need a placeholder: the proxy replaces the key in whichever of the listed headers a request carries.
 
-The CA is limited by name constraints to the hosts of the built-in services and of `egress_proxy.oauth`, and their subdomains, so it can't sign certificates for any other site, even if its key leaks. The private key is stored with the other secrets and never written anywhere else.
+Requests without any of those headers are forwarded as they are, so a request that sends no credential doesn't get one. GitHub, Claude and Codex have commands of their own.
 
 **Commands:**
 
-- [`rotate`](#isodev-egress-proxy-ca-rotate): Replace the CA with a new one
-- [`export`](#isodev-egress-proxy-ca-export): Write the CA certificate
+- [`set`](#isodev-egress-proxy-api-key-set): Store the API key of a service read from standard input
+- [`delete`](#isodev-egress-proxy-api-key-delete): Delete the stored API key of a service
+- [`status`](#isodev-egress-proxy-api-key-status): Show which API keys are stored
 
-### `isodev egress-proxy ca rotate`
+### `isodev egress-proxy api-key set`
 
-Create a new CA and replace the stored one. Do this after adding hosts to `egress_proxy.oauth`, because the CA only covers the hosts configured when it was created, or when the key may have leaked.
+Read the API key of the service `NAME` from `egress_proxy.api_keys` from standard input and store it, replacing an earlier one.
 
-A running proxy switches to the new CA within seconds. Containers that trust the old certificate then reject the proxy's connections until they trust the new one.
-
-```text
-isodev egress-proxy ca rotate
-```
-
-### `isodev egress-proxy ca export`
-
-Write the CA certificate in PEM format, creating the CA first if there is none. The certificate is public. Containers can also download it from the running proxy at `$ISODEV_EGRESS_PROXY_URL/ca.crt`.
+On a terminal, paste it at the prompt, where it isn't shown; otherwise pipe it in. Don't pass it as an argument: arguments are visible to other processes and end up in shell history.
 
 ```text
-isodev egress-proxy ca export [flags]
+isodev egress-proxy api-key set NAME
 ```
-
-**Flags:**
-
-- `--path string`: file to write (default: standard output)
 
 **Examples:**
 
 ```sh
-isodev egress-proxy ca export
-isodev egress-proxy ca export --path ca.crt
+isodev egress-proxy api-key set opencode-go
+```
+
+### `isodev egress-proxy api-key delete`
+
+Delete the stored API key of a service
+
+```text
+isodev egress-proxy api-key delete NAME
+```
+
+### `isodev egress-proxy api-key status`
+
+List the services in `egress_proxy.api_keys` and whether a key is stored for each. The keys aren't sent anywhere.
+
+```text
+isodev egress-proxy api-key status
+```
+
+### `isodev egress-proxy oauth`
+
+Each service in `egress_proxy.oauth` names an issuer, a client and the hosts whose requests get its access token. Log in once; the proxy then refreshes the access token with the refresh token.
+
+**Commands:**
+
+- [`login`](#isodev-egress-proxy-oauth-login): Log in to an OAuth service
+- [`logout`](#isodev-egress-proxy-oauth-logout): Delete the stored login of an OAuth service
+- [`status`](#isodev-egress-proxy-oauth-status): Show which OAuth services are logged in
+
+### `isodev egress-proxy oauth login`
+
+Log in to the service `NAME` from `egress_proxy.oauth` with the authorization code flow and PKCE. Isodev prints the login URL, opens it in your browser, and listens on the service's `redirect_url` until the issuer redirects back, then stores the tokens. It waits up to five minutes.
+
+When Isodev runs on another machine, forward the redirect port to it first, for example with `ssh -L 9876:localhost:9876 HOST`, and open the printed URL in your local browser.
+
+```text
+isodev egress-proxy oauth login NAME [flags]
+```
+
+**Flags:**
+
+- `--no-browser`: only print the login URL instead of also opening it in a browser
+
+### `isodev egress-proxy oauth logout`
+
+Delete the stored login of an OAuth service
+
+```text
+isodev egress-proxy oauth logout NAME
+```
+
+### `isodev egress-proxy oauth status`
+
+List the services in `egress_proxy.oauth` with the state of their stored login. The tokens aren't sent anywhere.
+
+```text
+isodev egress-proxy oauth status
 ```
 
 ### `isodev egress-proxy ssh`
@@ -647,46 +783,6 @@ Print the public key of the stored signing key, in the format of a `.pub` file. 
 isodev egress-proxy ssh status
 ```
 
-### `isodev egress-proxy oauth`
-
-Each service in `egress_proxy.oauth` names an issuer, a client and the hosts whose requests get its access token. Log in once; the proxy then refreshes the access token with the refresh token.
-
-**Commands:**
-
-- [`login`](#isodev-egress-proxy-oauth-login): Log in to an OAuth service
-- [`logout`](#isodev-egress-proxy-oauth-logout): Delete the stored login of an OAuth service
-- [`status`](#isodev-egress-proxy-oauth-status): Show which OAuth services are logged in
-
-### `isodev egress-proxy oauth login`
-
-Log in to the service `NAME` from `egress_proxy.oauth` with the authorization code flow and PKCE. Isodev prints the login URL, opens it in your browser, and listens on the service's `redirect_url` until the issuer redirects back, then stores the tokens. It waits up to five minutes.
-
-When Isodev runs on another machine, forward the redirect port to it first, for example with `ssh -L 9876:localhost:9876 HOST`, and open the printed URL in your local browser.
-
-```text
-isodev egress-proxy oauth login NAME [flags]
-```
-
-**Flags:**
-
-- `--no-browser`: only print the login URL instead of also opening it in a browser
-
-### `isodev egress-proxy oauth logout`
-
-Delete the stored login of an OAuth service
-
-```text
-isodev egress-proxy oauth logout NAME
-```
-
-### `isodev egress-proxy oauth status`
-
-List the services in `egress_proxy.oauth` with the state of their stored login. The tokens aren't sent anywhere.
-
-```text
-isodev egress-proxy oauth status
-```
-
 ### `isodev egress-proxy credential-helper`
 
 Some credentials can't stay on the host: a token that a build inside the container needs, for example, where the proxy and its CA don't reach. A credential helper in `egress_proxy.credential_helpers` is a host command that prints such a credential. A container asks the proxy for it by name, with `POST $ISODEV_EGRESS_PROXY_URL/credential-helpers/NAME`, and gets the command's output.
@@ -705,6 +801,46 @@ Run the command of the helper `NAME` from `egress_proxy.credential_helpers` as t
 
 ```text
 isodev egress-proxy credential-helper check NAME
+```
+
+### `isodev egress-proxy ca`
+
+To add credentials, the proxy decrypts HTTPS requests to the hosts it has credentials for, and presents certificates signed by its own certificate authority (CA). Containers must trust the CA certificate.
+
+The CA is limited by name constraints to the hosts of the built-in services and of `egress_proxy.oauth`, and their subdomains, so it can't sign certificates for any other site, even if its key leaks. The private key is stored with the other secrets and never written anywhere else.
+
+**Commands:**
+
+- [`rotate`](#isodev-egress-proxy-ca-rotate): Replace the CA with a new one
+- [`export`](#isodev-egress-proxy-ca-export): Write the CA certificate
+
+### `isodev egress-proxy ca rotate`
+
+Create a new CA and replace the stored one. Do this after adding hosts to `egress_proxy.oauth`, because the CA only covers the hosts configured when it was created, or when the key may have leaked.
+
+A running proxy switches to the new CA within seconds. Containers that trust the old certificate then reject the proxy's connections until they trust the new one.
+
+```text
+isodev egress-proxy ca rotate
+```
+
+### `isodev egress-proxy ca export`
+
+Write the CA certificate in PEM format, creating the CA first if there is none. The certificate is public. Containers can also download it from the running proxy at `$ISODEV_EGRESS_PROXY_URL/ca.crt`.
+
+```text
+isodev egress-proxy ca export [flags]
+```
+
+**Flags:**
+
+- `--path string`: file to write (default: standard output)
+
+**Examples:**
+
+```sh
+isodev egress-proxy ca export
+isodev egress-proxy ca export --path ca.crt
 ```
 
 ### `isodev egress-proxy auth`

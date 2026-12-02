@@ -298,6 +298,36 @@ list of strings
 
 Headers removed from the request, such as a placeholder `X-Api-Key` that the client insists on sending.
 
+### `egress_proxy.api_keys`
+
+map of objects
+
+API keys for other services, by name. Store each key with `isodev egress-proxy api-key set NAME`. The proxy replaces the key in the headers that a container's request carries, so the container only needs a placeholder. GitHub, Claude and Codex have commands of their own and can't be listed here. Names use lowercase letters, digits and `-`.
+
+### `egress_proxy.api_keys.NAME.hosts`
+
+list of strings · required
+
+Hosts whose HTTPS requests get the key, such as `opencode.ai`. Each host belongs to one service. After changing hosts, replace the CA with `isodev egress-proxy ca rotate`.
+
+### `egress_proxy.api_keys.NAME.replace`
+
+list of objects · required
+
+The headers that can carry the key. A header is replaced only in requests that already have it, whatever its value, so a client chooses how it authenticates and requests without a credential stay that way. List several when a service takes the key in different headers, such as `Authorization` for one API and `X-Api-Key` for another.
+
+### `egress_proxy.api_keys.NAME.replace[].header`
+
+string · required
+
+Header name, such as `Authorization` or `X-Api-Key`.
+
+### `egress_proxy.api_keys.NAME.replace[].format`
+
+string · default `{token}`
+
+Header value, where `{token}` is replaced with the key, such as `Bearer {token}`.
+
 ### `egress_proxy.credential_helpers`
 
 map of objects

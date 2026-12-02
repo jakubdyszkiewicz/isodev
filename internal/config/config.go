@@ -85,7 +85,7 @@ func EgressProxyServiceHosts() map[string][]string {
 	return map[string][]string{
 		"github": {"github.com", "gist.github.com", "api.github.com", "uploads.github.com"},
 		"claude": {"api.anthropic.com"},
-		"codex":  {"chatgpt.com", "auth.openai.com"},
+		"codex":  {"chatgpt.com", "auth.openai.com", "api.openai.com"},
 	}
 }
 
@@ -99,8 +99,30 @@ type EgressProxy struct {
 	HostGateway string `yaml:"host_gateway" json:"host_gateway"`
 	// OAuth services, by name. For each, `isodev egress-proxy oauth login NAME` signs you in with the authorization code flow and PKCE, and the proxy adds the access token to requests to the service's hosts, refreshing it when it expires. Names use lowercase letters, digits and `-`.
 	OAuth map[string]OAuthService `yaml:"oauth" json:"oauth"`
+	// API keys for other services, by name. Store each key with `isodev egress-proxy api-key set NAME`. The proxy replaces the key in the headers that a container's request carries, so the container only needs a placeholder. GitHub, Claude and Codex have commands of their own and can't be listed here. Names use lowercase letters, digits and `-`.
+	APIKeys map[string]APIKey `yaml:"api_keys" json:"api_keys"`
 	// Credential helpers, by name: host commands whose output a container can ask the proxy for, for a credential that must be in the container itself because the proxy can't add it to requests. Unlike the proxy's other credentials, a released one can be read and copied by everything in the container, so make the command print something short-lived and narrow. Names use lowercase letters, digits and `-`.
 	CredentialHelpers map[string]CredentialHelper `yaml:"credential_helpers" json:"credential_helpers"`
+}
+
+// DefaultAPIKeyFormat is the header value of an api_keys replace entry
+// without a format.
+const DefaultAPIKeyFormat = "{token}"
+
+// APIKey is a service whose requests carry a stored key.
+type APIKey struct {
+	// Hosts whose HTTPS requests get the key, such as `opencode.ai`. Each host belongs to one service. After changing hosts, replace the CA with `isodev egress-proxy ca rotate`.
+	Hosts []string `yaml:"hosts" json:"hosts" jsonschema:"required"`
+	// The headers that can carry the key. A header is replaced only in requests that already have it, whatever its value, so a client chooses how it authenticates and requests without a credential stay that way. List several when a service takes the key in different headers, such as `Authorization` for one API and `X-Api-Key` for another.
+	Replace []HeaderFormat `yaml:"replace" json:"replace" jsonschema:"required"`
+}
+
+// HeaderFormat is a header that carries a key, and how.
+type HeaderFormat struct {
+	// Header name, such as `Authorization` or `X-Api-Key`.
+	Header string `yaml:"header" json:"header" jsonschema:"required"`
+	// Header value, where `{token}` is replaced with the key, such as `Bearer {token}`.
+	Format string `yaml:"format" json:"format"`
 }
 
 // Approval modes of a credential helper.
@@ -447,6 +469,52 @@ func (e *EgressProxy) validate() error {
 			}
 		}
 		e.OAuth[name] = s
+	}
+	keyNames := make([]string, 0, len(e.APIKeys))
+	for name := range e.APIKeys {
+		keyNames = append(keyNames, name)
+	}
+	sort.Strings(keyNames)
+	for _, name := range keyNames {
+		k := e.APIKeys[name]
+		field := "api_keys." + name
+		if !oauthName.MatchString(name) {
+			return fmt.Errorf("api_keys: invalid service name %q; use lowercase letters, digits and -", name)
+		}
+		if len(k.Hosts) == 0 {
+			return fmt.Errorf("%s.hosts: at least one host is required", field)
+		}
+		for _, h := range k.Hosts {
+			if !hostName.MatchString(h) {
+				return fmt.Errorf("%s.hosts: %q must be a lowercase host name without a scheme, port or wildcard", field, h)
+			}
+			if other, taken := owner[h]; taken {
+				return fmt.Errorf("%s.hosts: %s already belongs to %s", field, h, other)
+			}
+			owner[h] = "api_keys." + name
+		}
+		if len(k.Replace) == 0 {
+			return fmt.Errorf("%s.replace: at least one header is required", field)
+		}
+		seen := map[string]bool{}
+		for i := range k.Replace {
+			in := &k.Replace[i]
+			if !headerToken.MatchString(in.Header) {
+				return fmt.Errorf("%s.replace[%d]: invalid header name %q", field, i, in.Header)
+			}
+			canonical := strings.ToLower(in.Header)
+			if seen[canonical] {
+				return fmt.Errorf("%s.replace[%d]: header %s is listed twice", field, i, in.Header)
+			}
+			seen[canonical] = true
+			if in.Format == "" {
+				in.Format = DefaultAPIKeyFormat
+			}
+			if !strings.Contains(in.Format, "{token}") || strings.ContainsAny(in.Format, "\r\n\x00") {
+				return fmt.Errorf("%s.replace[%d].format: %q must contain {token}", field, i, in.Format)
+			}
+		}
+		e.APIKeys[name] = k
 	}
 	for name, h := range e.CredentialHelpers {
 		field := "credential_helpers." + name

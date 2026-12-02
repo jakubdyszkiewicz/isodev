@@ -14,13 +14,14 @@ import (
 	"github.com/jakubdyszkiewicz/isodev/internal/config"
 )
 
-// service is a set of hosts whose requests get one credential.
+// service is a set of hosts whose requests get credentials.
 type service struct {
-	name   string
-	secret string
-	// explicit services are configured by the user, so a missing login is an
-	// error. The hosts of built-in services without a stored credential pass
-	// through the proxy untouched.
+	name string
+	// secrets are the credentials the service uses. While none is stored, the
+	// hosts of a built-in service pass through the proxy untouched.
+	secrets []string
+	// explicit services are configured by the user, so a missing credential
+	// is an error instead.
 	explicit bool
 	// apply adds the credential to a request to host.
 	apply func(ctx context.Context, r *http.Request, host string) error
@@ -34,18 +35,60 @@ type credentialError struct{ msg string }
 
 func (e credentialError) Error() string { return e.msg }
 
+// headerRule replaces a credential header that a request carries. A request
+// without the header is left alone: the client chooses how it authenticates,
+// and a request without a credential doesn't get one.
+type headerRule struct {
+	header, format string
+	// secret holds the token, and missing says what to do when there is none.
+	secret, missing string
+}
+
+func (s *Server) applyRules(r *http.Request, rules []headerRule) error {
+	for _, rule := range rules {
+		if r.Header.Get(rule.header) == "" {
+			continue
+		}
+		token, err := s.staticToken(rule.secret, rule.missing)
+		if err != nil {
+			return err
+		}
+		r.Header.Set(rule.header, strings.ReplaceAll(rule.format, "{token}", token))
+	}
+	return nil
+}
+
+// ruleService is a service that only applies header rules.
+func (s *Server) ruleService(name string, explicit bool, rules []headerRule) *service {
+	svc := &service{name: name, explicit: explicit, apply: func(_ context.Context, r *http.Request, _ string) error {
+		return s.applyRules(r, rules)
+	}}
+	for _, rule := range rules {
+		svc.secrets = append(svc.secrets, rule.secret)
+	}
+	return svc
+}
+
 // services indexes the proxy's services by host.
 func (s *Server) buildServices() {
 	s.services = map[string]*service{}
-	hosts := config.EgressProxyServiceHosts()
-	add := func(svc *service, hosts []string) {
+	add := func(svc *service, hosts ...string) {
 		for _, h := range hosts {
 			s.services[h] = svc
 		}
 	}
-	add(&service{name: "github", secret: secretGitHub, apply: s.applyGitHub}, hosts["github"])
-	add(&service{name: "claude", secret: secretClaude, apply: s.applyClaude}, hosts["claude"])
-	add(&service{name: "codex", secret: secretCodex, apply: s.applyCodex, answer: s.answerCodex}, hosts["codex"])
+	const command = "isodev egress-proxy "
+	add(&service{name: "github", secrets: []string{secretGitHub}, apply: s.applyGitHub}, config.EgressProxyServiceHosts()["github"]...)
+	// Claude Code sends Authorization with a subscription token and X-Api-Key
+	// with an API key; each is replaced with the stored one of its kind.
+	add(s.ruleService("claude", false, []headerRule{
+		{"Authorization", "Bearer {token}", SecretClaudeOAuthToken, "no Claude OAuth token is stored; store one with: " + command + "claude set oauth-token"},
+		{"X-Api-Key", "{token}", SecretClaudeAPIKey, "no Claude API key is stored; store one with: " + command + "claude set api-key"},
+	}), "api.anthropic.com")
+	add(&service{name: "codex", secrets: []string{secretCodex}, apply: s.applyCodex, answer: s.answerCodex}, "chatgpt.com", "auth.openai.com")
+	add(s.ruleService("codex", false, []headerRule{
+		{"Authorization", "Bearer {token}", SecretCodexAPIKey, "no OpenAI API key is stored; store one with: " + command + "codex set api-key"},
+	}), "api.openai.com")
 	names := make([]string, 0, len(s.cfg.OAuth))
 	for name := range s.cfg.OAuth {
 		names = append(names, name)
@@ -53,27 +96,37 @@ func (s *Server) buildServices() {
 	sort.Strings(names)
 	for _, name := range names {
 		svc := s.cfg.OAuth[name]
-		add(&service{name: "oauth." + name, secret: oauthSecret(name), explicit: true, apply: func(ctx context.Context, r *http.Request, _ string) error {
+		add(&service{name: "oauth." + name, secrets: []string{oauthSecret(name)}, explicit: true, apply: func(ctx context.Context, r *http.Request, _ string) error {
 			return s.applyOAuth(ctx, r, name, svc)
-		}}, svc.Hosts)
+		}}, svc.Hosts...)
+	}
+	for name, key := range s.cfg.APIKeys {
+		rules := make([]headerRule, 0, len(key.Replace))
+		for _, in := range key.Replace {
+			rules = append(rules, headerRule{in.Header, in.Format, APIKeySecret(name), "no API key is stored for " + name + "; store one with: " + command + "api-key set " + name})
+		}
+		add(s.ruleService("api_keys."+name, true, rules), key.Hosts...)
 	}
 }
 
-// staticToken returns a stored token that is used as it is.
-func (s *Server) staticToken(secret, command string) (string, error) {
+// staticToken returns a stored token that is used as it is. missing is the
+// message for when there is none.
+func (s *Server) staticToken(secret, missing string) (string, error) {
 	data, found, err := s.vault.get(secret)
 	if err != nil {
 		return "", err
 	}
 	token := strings.TrimSpace(string(data))
 	if !found || token == "" {
-		return "", credentialError{"no token is stored; store one with: isodev egress-proxy " + command + " set-token"}
+		return "", credentialError{missing}
 	}
 	return token, nil
 }
 
+// GitHub gets its token on every request, also those without a credential:
+// Git sends none until a server asks for one.
 func (s *Server) applyGitHub(_ context.Context, r *http.Request, host string) error {
-	token, err := s.staticToken(secretGitHub, "github")
+	token, err := s.staticToken(secretGitHub, "no GitHub token is stored; store one with: isodev egress-proxy github set token")
 	if err != nil {
 		return err
 	}
@@ -84,17 +137,6 @@ func (s *Server) applyGitHub(_ context.Context, r *http.Request, host string) er
 	default:
 		r.Header.Set("Authorization", "Bearer "+token)
 	}
-	return nil
-}
-
-func (s *Server) applyClaude(_ context.Context, r *http.Request, _ string) error {
-	token, err := s.staticToken(secretClaude, "claude")
-	if err != nil {
-		return err
-	}
-	r.Header.Set("Authorization", "Bearer "+token)
-	// An API key would take precedence over the subscription token.
-	r.Header.Del("X-Api-Key")
 	return nil
 }
 
@@ -206,7 +248,7 @@ func (s *Server) applyOAuth(ctx context.Context, r *http.Request, name string, s
 // codexAuth returns the Codex login with an access token that is valid for a
 // while, refreshing and storing it when needed.
 func (s *Server) codexAuth(ctx context.Context) (CodexAuth, error) {
-	const hint = "; log in with: isodev egress-proxy codex login"
+	const hint = "; log in with: isodev egress-proxy codex oauth-login"
 	load := func(get func(string) ([]byte, bool, error)) (CodexAuth, error) {
 		data, found, err := get(secretCodex)
 		if err != nil {

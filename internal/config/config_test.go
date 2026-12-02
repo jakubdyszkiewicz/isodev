@@ -199,6 +199,14 @@ func TestLoadEgressProxy(t *testing.T) {
 		t.Errorf("inject defaults = %+v", inject)
 	}
 
+	testutil.Config(t, "egress_proxy:\n  api_keys:\n    opencode-go:\n      hosts: [opencode.ai]\n      replace:\n        - header: Authorization\n          format: Bearer {token}\n        - header: X-Api-Key\n")
+	if cfg, err = Load(); err != nil {
+		t.Fatal(err)
+	}
+	if replace := cfg.EgressProxy.APIKeys["opencode-go"].Replace; len(replace) != 2 || replace[0].Format != "Bearer {token}" || replace[1].Format != "{token}" {
+		t.Errorf("api key replace = %+v", replace)
+	}
+
 	testutil.Config(t, "image: test:latest\n")
 	if cfg, err = Load(); err != nil || cfg.EgressProxy.Enabled || cfg.EgressProxy.Listen != DefaultEgressProxyListen {
 		t.Errorf("without the section: %+v, %v", cfg.EgressProxy, err)

@@ -29,14 +29,25 @@ import (
 
 // Names of the secrets in the store.
 const (
-	secretCA     = "ca"
-	secretGitHub = "github"
-	secretClaude = "claude"
-	secretCodex  = "codex"
-	secretSSH    = "ssh"
+	secretCA  = "ca"
+	secretSSH = "ssh"
+
+	// Names of secrets, not secrets.
+	SecretGitHubToken      = "github-token"
+	SecretClaudeOAuthToken = "claude-oauth-token" //nolint:gosec // A name.
+	SecretClaudeAPIKey     = "claude-api-key"
+	SecretCodexOAuthLogin  = "codex-oauth-login" //nolint:gosec // A name.
+	SecretCodexAPIKey      = "codex-api-key"     //nolint:gosec // A name.
+
+	secretGitHub = SecretGitHubToken
+	secretClaude = SecretClaudeOAuthToken
+	secretCodex  = SecretCodexOAuthLogin
 )
 
 func oauthSecret(name string) string { return "oauth-" + name }
+
+// APIKeySecret is the name of the secret of the api_keys service name.
+func APIKeySecret(name string) string { return "api-key-" + name }
 
 const (
 	caValidity   = 2 * 365 * 24 * time.Hour
@@ -64,6 +75,9 @@ func Hosts(cfg config.EgressProxy) []string {
 	}
 	for _, s := range cfg.OAuth {
 		hosts = append(hosts, s.Hosts...)
+	}
+	for _, k := range cfg.APIKeys {
+		hosts = append(hosts, k.Hosts...)
 	}
 	sort.Strings(hosts)
 	return hosts

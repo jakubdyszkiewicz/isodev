@@ -205,10 +205,14 @@ func (s *Server) serveConnect(w http.ResponseWriter, r *http.Request, client ide
 	}
 	host = strings.TrimSuffix(strings.ToLower(host), ".")
 	if svc := s.services[host]; svc != nil && port == "443" {
-		_, stored, err := s.vault.get(svc.secret)
-		if err != nil {
-			s.fail(w, svc.name, err)
-			return
+		stored := false
+		for _, secret := range svc.secrets {
+			_, found, err := s.vault.get(secret)
+			if err != nil {
+				s.fail(w, svc.name, err)
+				return
+			}
+			stored = stored || found
 		}
 		if stored || svc.explicit {
 			s.intercept(w, target{host: host, service: svc, client: client})

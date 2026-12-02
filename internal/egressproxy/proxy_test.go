@@ -147,7 +147,7 @@ func TestInjectsGitHubAndClaudeTokens(t *testing.T) {
 		{"https://github.com/owner/repo.git/info/refs?service=git-upload-pack", basic},
 		{"https://api.anthropic.com/v1/messages", "Bearer sk-ant-oat01-real"},
 	} {
-		resp, body, seen := h.do(h.client, http.MethodGet, tc.url, http.Header{"Authorization": {"Bearer placeholder"}, "X-Api-Key": {"placeholder"}})
+		resp, body, seen := h.do(h.client, http.MethodGet, tc.url, http.Header{"Authorization": {"Bearer placeholder"}})
 		if resp.StatusCode != http.StatusOK || body != "upstream" || seen == nil {
 			t.Fatalf("%s: status %d, body %q", tc.url, resp.StatusCode, body)
 		}
@@ -155,9 +155,60 @@ func TestInjectsGitHubAndClaudeTokens(t *testing.T) {
 		if got := seen.Header.Get("Authorization"); got != tc.want || seen.Host != u.Host {
 			t.Errorf("%s: upstream saw host %q and Authorization %q, want %q", tc.url, seen.Host, got, tc.want)
 		}
-		if u.Host == "api.anthropic.com" && seen.Header.Get("X-Api-Key") != "" {
-			t.Errorf("%s: X-Api-Key was not removed", tc.url)
+	}
+	// Git sends no credential until asked; GitHub gets the token anyway.
+	if _, _, seen := h.do(h.client, http.MethodGet, "https://github.com/owner/repo.git/info/refs", nil); seen == nil || seen.Header.Get("Authorization") != basic {
+		t.Errorf("request without a credential to github.com: %+v", seen)
+	}
+}
+
+// Claude, OpenAI and api_keys services replace the credential header that a
+// request carries, and only that one.
+func TestReplacesOnlyHeadersTheClientSent(t *testing.T) {
+	h := newHarness(t, config.EgressProxy{APIKeys: map[string]config.APIKey{"opencode-go": {
+		Hosts:   []string{"opencode.ai"},
+		Replace: []config.HeaderFormat{{Header: "Authorization", Format: "Bearer {token}"}, {Header: "X-Api-Key", Format: "{token}"}},
+	}}})
+	h.set(SecretClaudeOAuthToken, "oauth-real")
+	h.set(SecretClaudeAPIKey, "key-real")
+	h.set(SecretCodexAPIKey, "openai-real")
+	h.set(APIKeySecret("opencode-go"), "go-real")
+	for _, tc := range []struct {
+		url                        string
+		sent                       http.Header
+		wantAuthorization, wantKey string
+	}{
+		{"https://api.anthropic.com/v1/messages", http.Header{"Authorization": {"Bearer placeholder"}}, "Bearer oauth-real", ""},
+		{"https://api.anthropic.com/v1/messages", http.Header{"X-Api-Key": {"placeholder"}}, "", "key-real"},
+		{"https://api.anthropic.com/v1/messages", nil, "", ""},
+		{"https://api.openai.com/v1/responses", http.Header{"Authorization": {"Bearer placeholder"}}, "Bearer openai-real", ""},
+		{"https://opencode.ai/inference/go/openai/v1/chat/completions", http.Header{"Authorization": {"Bearer placeholder"}}, "Bearer go-real", ""},
+		{"https://opencode.ai/inference/go/anthropic/v1/messages", http.Header{"X-Api-Key": {"placeholder"}}, "", "go-real"},
+		{"https://opencode.ai/docs/", nil, "", ""},
+	} {
+		_, _, seen := h.do(h.client, http.MethodPost, tc.url, tc.sent)
+		if seen == nil {
+			t.Fatalf("%s with %v did not reach the upstream", tc.url, tc.sent)
 		}
+		if a, k := seen.Header.Get("Authorization"), seen.Header.Get("X-Api-Key"); a != tc.wantAuthorization || k != tc.wantKey {
+			t.Errorf("%s with %v: upstream saw Authorization %q and X-Api-Key %q, want %q and %q", tc.url, tc.sent, a, k, tc.wantAuthorization, tc.wantKey)
+		}
+	}
+
+	// A header whose credential isn't stored fails with what to run.
+	if err := h.store.Delete(SecretClaudeAPIKey); err != nil {
+		t.Fatal(err)
+	}
+	resp, body, seen := h.do(h.client, http.MethodPost, "https://api.anthropic.com/v1/messages", http.Header{"X-Api-Key": {"placeholder"}})
+	if resp.StatusCode != http.StatusBadGateway || seen != nil || !strings.Contains(body, "claude set api-key") {
+		t.Errorf("API key request without a stored key: %d %q", resp.StatusCode, body)
+	}
+	if err := h.store.Delete(APIKeySecret("opencode-go")); err != nil {
+		t.Fatal(err)
+	}
+	resp, body, seen = h.do(h.client, http.MethodPost, "https://opencode.ai/inference/go/openai/v1/responses", http.Header{"Authorization": {"Bearer placeholder"}})
+	if resp.StatusCode != http.StatusBadGateway || seen != nil || !strings.Contains(body, "api-key set opencode-go") {
+		t.Errorf("api_keys request without a stored key: %d %q", resp.StatusCode, body)
 	}
 }
 

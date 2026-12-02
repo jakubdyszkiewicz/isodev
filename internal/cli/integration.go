@@ -81,6 +81,11 @@ func newWorktreeCommand() *cobra.Command {
 // printStatus writes a status line in the form Docker Compose uses, such as
 // "Container isodev-1a2b  Started".
 func printStatus(w io.Writer, kind, name, status string) {
+	if name == "" {
+		// A thing there is only one of, such as "CA  Replaced".
+		fmt.Fprintf(w, "%s  %s\n", kind, status)
+		return
+	}
 	fmt.Fprintf(w, "%s %s  %s\n", kind, name, status)
 }
 
