@@ -5,6 +5,8 @@ weight: 12
 
 Put each container on your [Tailscale](https://tailscale.com) network. You can then reach servers running in a container from your other devices, and the container can reach services on your tailnet.
 
+This guide gives each container a network device, which needs the `NET_ADMIN` capability. The [Tailscale (userspace)](../tailscale-userspace) guide needs no extra permissions, but programs in the container reach your tailnet only through a proxy.
+
 ## Create an auth key
 
 In the Tailscale admin console, [generate an auth key](https://login.tailscale.com/admin/settings/keys) that is:

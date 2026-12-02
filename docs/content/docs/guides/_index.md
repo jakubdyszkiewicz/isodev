@@ -35,6 +35,7 @@ Each guide adds one feature to your containers and comes with a complete, tested
 
 {{< cards >}}
   {{< card link="tailscale" title="Tailscale" subtitle="Each container on your tailnet." >}}
+  {{< card link="tailscale-userspace" title="Tailscale (userspace)" subtitle="Each container on your tailnet, with no extra Docker permissions." >}}
 {{< /cards >}}
 
 ## Use a guide
