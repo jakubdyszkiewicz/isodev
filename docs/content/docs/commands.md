@@ -659,9 +659,9 @@ isodev egress-proxy codex status
 
 ### `isodev egress-proxy api-key`
 
-For a service that takes an API key, list its hosts and the headers that carry the key in `egress_proxy.api_keys`, and store the key with `set`. Containers then only need a placeholder: the proxy replaces the key in whichever of the listed headers a request carries.
+For a service that takes an API key, list its hosts in `egress_proxy.api_keys`, say under `modify_headers` which headers carry the key, and store the key with `set`. Containers then only need a placeholder.
 
-Requests without any of those headers are forwarded as they are, so a request that sends no credential doesn't get one. GitHub, Claude and Codex have commands of their own.
+With `modify_headers.replace`, the proxy replaces the key in whichever of the listed headers a request carries, and forwards requests without them as they are, so a request that sends no credential doesn't get one. GitHub, Claude and Codex have commands of their own.
 
 **Commands:**
 
@@ -703,7 +703,7 @@ isodev egress-proxy api-key status
 
 ### `isodev egress-proxy oauth`
 
-Each service in `egress_proxy.oauth` names an issuer, a client and the hosts whose requests get its access token. Log in once; the proxy then refreshes the access token with the refresh token.
+Each service in `egress_proxy.oauth` has a name, the hosts whose requests get its access token, and under `login` an issuer and a client. Log in once; the proxy then refreshes the access token with the refresh token.
 
 **Commands:**
 
@@ -713,7 +713,7 @@ Each service in `egress_proxy.oauth` names an issuer, a client and the hosts who
 
 ### `isodev egress-proxy oauth login`
 
-Log in to the service `NAME` from `egress_proxy.oauth` with the authorization code flow and PKCE. Isodev prints the login URL, opens it in your browser, and listens on the service's `redirect_url` until the issuer redirects back, then stores the tokens. It waits up to five minutes.
+Log in to the service `NAME` from `egress_proxy.oauth` with the authorization code flow and PKCE. Isodev prints the login URL, opens it in your browser, and listens on the service's `login.redirect_url` until the issuer redirects back, then stores the tokens. It waits up to five minutes.
 
 When Isodev runs on another machine, forward the redirect port to it first, for example with `ssh -L 9876:localhost:9876 HOST`, and open the printed URL in your local browser.
 
@@ -807,7 +807,7 @@ isodev egress-proxy credential-helper check NAME
 
 To add credentials, the proxy decrypts HTTPS requests to the hosts it has credentials for, and presents certificates signed by its own certificate authority (CA). Containers must trust the CA certificate.
 
-The CA is limited by name constraints to the hosts of the built-in services and of `egress_proxy.oauth`, and their subdomains, so it can't sign certificates for any other site, even if its key leaks. The private key is stored with the other secrets and never written anywhere else.
+The CA is limited by name constraints to the hosts of the built-in services and of the services in `egress_proxy.oauth` and `egress_proxy.api_keys`, and their subdomains, so it can't sign certificates for any other site, even if its key leaks. The private key is stored with the other secrets and never written anywhere else.
 
 **Commands:**
 
@@ -816,7 +816,7 @@ The CA is limited by name constraints to the hosts of the built-in services and 
 
 ### `isodev egress-proxy ca rotate`
 
-Create a new CA and replace the stored one. Do this after adding hosts to `egress_proxy.oauth`, because the CA only covers the hosts configured when it was created, or when the key may have leaked.
+Create a new CA and replace the stored one. Do this after adding hosts to `egress_proxy.oauth` or `egress_proxy.api_keys`, because the CA only covers the hosts configured when it was created, or when the key may have leaked.
 
 A running proxy switches to the new CA within seconds. Containers that trust the old certificate then reject the proxy's connections until they trust the new one.
 

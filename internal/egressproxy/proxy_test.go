@@ -165,9 +165,10 @@ func TestInjectsGitHubAndClaudeTokens(t *testing.T) {
 // Claude, OpenAI and api_keys services replace the credential header that a
 // request carries, and only that one.
 func TestReplacesOnlyHeadersTheClientSent(t *testing.T) {
-	h := newHarness(t, config.EgressProxy{APIKeys: map[string]config.APIKey{"opencode-go": {
-		Hosts:   []string{"opencode.ai"},
-		Replace: []config.HeaderFormat{{Header: "Authorization", Format: "Bearer {token}"}, {Header: "X-Api-Key", Format: "{token}"}},
+	h := newHarness(t, config.EgressProxy{APIKeys: []config.APIKey{{
+		Name:          "opencode-go",
+		Hosts:         []string{"opencode.ai"},
+		ModifyHeaders: config.ModifyHeaders{Replace: []config.HeaderValue{{Name: "Authorization", Value: "Bearer {token}"}, {Name: "X-Api-Key", Value: "{token}"}}},
 	}}})
 	h.set(SecretClaudeOAuthToken, "oauth-real")
 	h.set(SecretClaudeAPIKey, "key-real")
@@ -268,7 +269,7 @@ func TestPublicOnly(t *testing.T) {
 
 func TestCAIsLimitedToConfiguredHosts(t *testing.T) {
 	store := secrets.Files{Dir: t.TempDir()}
-	cfg := config.EgressProxy{OAuth: map[string]config.OAuthService{"gateway": {Hosts: []string{"ai-gateway.example.com"}}}}
+	cfg := config.EgressProxy{OAuth: []config.OAuthService{{Name: "gateway", Hosts: []string{"ai-gateway.example.com"}}}}
 	ca, err := EnsureCA(store, cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -292,7 +293,7 @@ func TestCAIsLimitedToConfiguredHosts(t *testing.T) {
 			t.Errorf("Covers(%s) = %v", host, !valid)
 		}
 	}
-	cfg.OAuth["other"] = config.OAuthService{Hosts: []string{"new.example.net"}}
+	cfg.OAuth = append(cfg.OAuth, config.OAuthService{Name: "other", Hosts: []string{"new.example.net"}})
 	if missing := ca.Uncovered(cfg); len(missing) != 1 || missing[0] != "new.example.net" {
 		t.Errorf("Uncovered = %v", missing)
 	}
@@ -302,7 +303,7 @@ func TestCAIsLimitedToConfiguredHosts(t *testing.T) {
 // message instead of a certificate that clients would reject.
 func TestUncoveredHostIsRefused(t *testing.T) {
 	h := newHarness(t, config.EgressProxy{})
-	h.server.cfg.OAuth = map[string]config.OAuthService{"late": {Hosts: []string{"late.example.com"}}}
+	h.server.cfg.OAuth = []config.OAuthService{{Name: "late", Hosts: []string{"late.example.com"}}}
 	h.server.buildServices()
 	_, err := h.client.Get("https://late.example.com/")
 	if err == nil || !strings.Contains(err.Error(), "Bad Gateway") {
@@ -526,12 +527,13 @@ func freePort(t *testing.T) string {
 func TestOAuthLoginRefreshAndInject(t *testing.T) {
 	issuer, tokenRequests := fakeIssuer(t)
 	svc := config.OAuthService{
-		Hosts: []string{"ai-gateway.example.com"}, Issuer: issuer.URL, ClientID: "client-1",
-		Audience: "api://gateway", Scope: "openid offline_access",
-		RedirectURL: "http://localhost:" + freePort(t) + "/callback",
-		Inject:      config.Inject{Header: "X-Gateway-Auth", Format: "Token {token}", Remove: []string{"X-Api-Key"}},
+		Name:  "gateway",
+		Hosts: []string{"ai-gateway.example.com"},
+		Login: config.OAuthLogin{Issuer: issuer.URL, ClientID: "client-1", Audience: "api://gateway", Scope: "openid offline_access",
+			RedirectURL: "http://localhost:" + freePort(t) + "/callback"},
+		ModifyHeaders: config.ModifyHeaders{Set: []config.HeaderValue{{Name: "X-Gateway-Auth", Value: "Token {token}"}}, Remove: []string{"X-Api-Key"}},
 	}
-	h := newHarness(t, config.EgressProxy{OAuth: map[string]config.OAuthService{"gateway": svc}})
+	h := newHarness(t, config.EgressProxy{OAuth: []config.OAuthService{svc}})
 
 	// Not logged in: the request fails with what to do, and isn't forwarded.
 	resp, body, seen := h.do(h.client, http.MethodGet, "https://ai-gateway.example.com/v1/chat", nil)
@@ -555,7 +557,7 @@ func TestOAuthLoginRefreshAndInject(t *testing.T) {
 		t.Fatalf("token = %+v", tok)
 	}
 	// The listener is gone once the login completes.
-	redirect, _ := url.Parse(svc.RedirectURL)
+	redirect, _ := url.Parse(svc.Login.RedirectURL)
 	if conn, err := net.DialTimeout("tcp", "127.0.0.1:"+redirect.Port(), time.Second); err == nil {
 		conn.Close()
 		t.Error("the redirect listener is still open")
@@ -596,7 +598,7 @@ func TestOAuthLoginRefreshAndInject(t *testing.T) {
 func TestLoginRejectsForeignState(t *testing.T) {
 	issuer, _ := fakeIssuer(t)
 	port := freePort(t)
-	svc := config.OAuthService{Issuer: issuer.URL, ClientID: "client-1", RedirectURL: "http://127.0.0.1:" + port + "/callback"}
+	svc := config.OAuthService{Login: config.OAuthLogin{Issuer: issuer.URL, ClientID: "client-1", RedirectURL: "http://127.0.0.1:" + port + "/callback"}}
 	store := secrets.Files{Dir: t.TempDir()}
 	_, err := Login(context.Background(), store, "gateway", svc, LoginOptions{Timeout: 2 * time.Second, OpenBrowser: func(string) error {
 		go func() {
@@ -757,10 +759,10 @@ func TestCredentialHelpers(t *testing.T) {
 	requireCommands(t, "sh")
 	counter := filepath.Join(t.TempDir(), "runs")
 	run := []string{"sh", "-c", `echo run >> "$COUNTER"; printf 'token-%s' "$SUFFIX"`}
-	h := newHarness(t, config.EgressProxy{CredentialHelpers: map[string]config.CredentialHelper{
-		"asked":   {Command: run, Environment: map[string]string{"COUNTER": counter, "SUFFIX": "a"}, Approval: config.ApprovalPrompt},
-		"open":    {Command: run, Environment: map[string]string{"COUNTER": counter, "SUFFIX": "b"}, Approval: config.ApprovalAlways, Cache: "1h"},
-		"failing": {Command: []string{"sh", "-c", "echo secret-detail >&2; exit 3"}, Approval: config.ApprovalAlways},
+	h := newHarness(t, config.EgressProxy{CredentialHelpers: []config.CredentialHelper{
+		{Name: "asked", Command: run, Environment: map[string]string{"COUNTER": counter, "SUFFIX": "a"}, Approval: config.ApprovalPrompt},
+		{Name: "open", Command: run, Environment: map[string]string{"COUNTER": counter, "SUFFIX": "b"}, Approval: config.ApprovalAlways, Cache: "1h"},
+		{Name: "failing", Command: []string{"sh", "-c", "echo secret-detail >&2; exit 3"}, Approval: config.ApprovalAlways},
 	}})
 	var prompts []PromptRequest
 	answer := Deny
@@ -849,8 +851,8 @@ func TestCredentialHelpers(t *testing.T) {
 // Requests that arrive while a dialog is open share its answer.
 func TestCredentialHelperPromptsOnce(t *testing.T) {
 	requireCommands(t, "sh")
-	h := newHarness(t, config.EgressProxy{CredentialHelpers: map[string]config.CredentialHelper{
-		"asked": {Command: []string{"sh", "-c", "printf token"}, Approval: config.ApprovalPrompt},
+	h := newHarness(t, config.EgressProxy{CredentialHelpers: []config.CredentialHelper{
+		{Name: "asked", Command: []string{"sh", "-c", "printf token"}, Approval: config.ApprovalPrompt},
 	}})
 	release := make(chan struct{})
 	var mu sync.Mutex
@@ -983,9 +985,9 @@ func TestRefreshDoesNotUndoLogoutOrLogin(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "refreshed", "expires_in": 3600})
 	}))
 	defer issuer.Close()
-	svc := config.OAuthService{Hosts: []string{"gateway.example.com"}, Issuer: issuer.URL, ClientID: "c", RedirectURL: "http://localhost:1/cb",
-		Inject: config.Inject{Header: "Authorization", Format: "Bearer {token}"}}
-	h = newHarness(t, config.EgressProxy{OAuth: map[string]config.OAuthService{"gateway": svc}})
+	svc := config.OAuthService{Name: "gateway", Hosts: []string{"gateway.example.com"}, Login: config.OAuthLogin{Issuer: issuer.URL, ClientID: "c", RedirectURL: "http://localhost:1/cb"},
+		ModifyHeaders: config.ModifyHeaders{Set: []config.HeaderValue{{Name: "Authorization", Value: "Bearer {token}"}}}}
+	h = newHarness(t, config.EgressProxy{OAuth: []config.OAuthService{svc}})
 	expired := func() string {
 		data, _ := json.Marshal(Token{AccessToken: "old", RefreshToken: "r", Expiry: time.Now().Add(-time.Minute)})
 		return string(data)
@@ -1012,5 +1014,26 @@ func TestRefreshDoesNotUndoLogoutOrLogin(t *testing.T) {
 	}
 	if tok, err := LoadToken(h.store, "gateway"); err != nil || tok.AccessToken != "new-login" {
 		t.Errorf("the refresh overwrote the new login: %+v, %v", tok, err)
+	}
+}
+
+// An OAuth service can use replace too: the token goes into the header the
+// client sent, and a request without one causes no login error.
+func TestOAuthReplace(t *testing.T) {
+	svc := config.OAuthService{Name: "gateway", Hosts: []string{"gateway.example.com"}, Login: config.OAuthLogin{Issuer: "https://login.example.com", ClientID: "c", RedirectURL: "http://localhost:1/cb"},
+		ModifyHeaders: config.ModifyHeaders{Replace: []config.HeaderValue{{Name: "Authorization", Value: "Bearer {token}"}, {Name: "X-Api-Key", Value: "{token}"}}}}
+	h := newHarness(t, config.EgressProxy{OAuth: []config.OAuthService{svc}})
+	// Not logged in, and no credential header: forwarded untouched.
+	if resp, _, seen := h.do(h.client, http.MethodGet, "https://gateway.example.com/health", nil); resp.StatusCode != http.StatusOK || seen == nil || seen.Header.Get("Authorization") != "" {
+		t.Fatalf("request without a credential: %d %+v", resp.StatusCode, seen)
+	}
+	if resp, body, seen := h.do(h.client, http.MethodGet, "https://gateway.example.com/v1", http.Header{"X-Api-Key": {"placeholder"}}); resp.StatusCode != http.StatusBadGateway || seen != nil || !strings.Contains(body, "oauth login gateway") {
+		t.Fatalf("request with a credential while logged out: %d %q", resp.StatusCode, body)
+	}
+	data, _ := json.Marshal(Token{AccessToken: "access", Expiry: time.Now().Add(time.Hour)})
+	h.set(oauthSecret("gateway"), string(data))
+	_, _, seen := h.do(h.client, http.MethodGet, "https://gateway.example.com/v1", http.Header{"X-Api-Key": {"placeholder"}})
+	if seen == nil || seen.Header.Get("X-Api-Key") != "access" || seen.Header.Get("Authorization") != "" {
+		t.Fatalf("upstream saw %+v", seen)
 	}
 }

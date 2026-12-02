@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
-	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -56,9 +55,9 @@ func newEgressServeCommand() *cobra.Command {
 			cwd, _ := container.WorkspaceOf(name)
 			return cwd
 		}
-		for name, helper := range cfg.EgressProxy.CredentialHelpers {
+		for _, helper := range cfg.EgressProxy.CredentialHelpers {
 			if helper.Approval == config.ApprovalPrompt && runtime.GOOS != "darwin" {
-				logger.Printf("WARNING: credential helper %s needs approval in a dialog, which only macOS has; its requests are refused until you set approval: always", name)
+				logger.Printf("WARNING: credential helper %s needs approval in a dialog, which only macOS has; its requests are refused until you set approval: always", helper.Name)
 			}
 		}
 		ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
@@ -401,7 +400,7 @@ func apiKey(name string) (credential, error) {
 	if err != nil {
 		return credential{}, err
 	}
-	if _, ok := cfg.EgressProxy.APIKeys[name]; !ok {
+	if _, ok := cfg.EgressProxy.APIKey(name); !ok {
 		return credential{}, fmt.Errorf("no service %q in egress_proxy.api_keys", name)
 	}
 	return credential{kind: name, what: "API key for " + name, secret: egressproxy.APIKeySecret(name)}, nil
@@ -431,10 +430,9 @@ func newAPIKeyCommand() *cobra.Command {
 			}
 			store := secrets.Open()
 			names := make([]string, 0, len(cfg.EgressProxy.APIKeys))
-			for name := range cfg.EgressProxy.APIKeys {
-				names = append(names, name)
+			for _, k := range cfg.EgressProxy.APIKeys {
+				names = append(names, k.Name)
 			}
-			sort.Strings(names)
 			type entry struct {
 				Service string `json:"service"`
 				Stored  bool   `json:"stored"`
@@ -525,7 +523,7 @@ func newCredentialHelperCommand() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		helper, ok := cfg.EgressProxy.CredentialHelpers[args[0]]
+		helper, ok := cfg.EgressProxy.CredentialHelper(args[0])
 		if !ok {
 			return fmt.Errorf("no credential helper %q in egress_proxy.credential_helpers", args[0])
 		}
@@ -606,7 +604,7 @@ func oauthService(name string) (config.OAuthService, error) {
 	if err != nil {
 		return config.OAuthService{}, err
 	}
-	svc, ok := cfg.EgressProxy.OAuth[name]
+	svc, ok := cfg.EgressProxy.OAuthService(name)
 	if !ok {
 		return svc, fmt.Errorf("no OAuth service %q in egress_proxy.oauth", name)
 	}
@@ -684,10 +682,9 @@ func newOAuthCommand() *cobra.Command {
 			}
 			store := secrets.Open()
 			names := make([]string, 0, len(cfg.EgressProxy.OAuth))
-			for name := range cfg.EgressProxy.OAuth {
-				names = append(names, name)
+			for _, s := range cfg.EgressProxy.OAuth {
+				names = append(names, s.Name)
 			}
-			sort.Strings(names)
 			statuses := []oauthStatus{}
 			for _, name := range names {
 				st := oauthStatus{Service: name}

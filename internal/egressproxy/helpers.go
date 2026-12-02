@@ -250,7 +250,7 @@ func lookPath(program, path string) (string, error) {
 
 // serveHelper handles a container's request for a helper's credential.
 func (s *Server) serveHelper(w http.ResponseWriter, r *http.Request, container, name string) {
-	helper, ok := s.cfg.CredentialHelpers[name]
+	helper, ok := s.cfg.CredentialHelper(name)
 	if !ok {
 		http.Error(w, "isodev egress proxy: no credential helper \""+name+"\" in egress_proxy.credential_helpers", http.StatusNotFound)
 		return

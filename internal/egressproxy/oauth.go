@@ -146,16 +146,16 @@ func tokenRequest(ctx context.Context, tokenURL string, form url.Values, previou
 
 // refreshOAuth exchanges the refresh token for a new access token.
 func refreshOAuth(ctx context.Context, svc config.OAuthService, tok Token) (Token, error) {
-	endpoints, err := discover(ctx, svc.Issuer)
+	endpoints, err := discover(ctx, svc.Login.Issuer)
 	if err != nil {
 		return Token{}, err
 	}
-	form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tok.RefreshToken}, "client_id": {svc.ClientID}}
-	if svc.Scope != "" {
-		form.Set("scope", svc.Scope)
+	form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tok.RefreshToken}, "client_id": {svc.Login.ClientID}}
+	if svc.Login.Scope != "" {
+		form.Set("scope", svc.Login.Scope)
 	}
-	if svc.Audience != "" {
-		form.Set("audience", svc.Audience)
+	if svc.Login.Audience != "" {
+		form.Set("audience", svc.Login.Audience)
 	}
 	return tokenRequest(ctx, endpoints.Token, form, tok)
 }
@@ -317,26 +317,26 @@ func Login(ctx context.Context, store secrets.Store, name string, svc config.OAu
 	}
 	ctx, cancel := context.WithTimeout(ctx, opts.Timeout)
 	defer cancel()
-	endpoints, err := discover(ctx, svc.Issuer)
+	endpoints, err := discover(ctx, svc.Login.Issuer)
 	if err != nil {
 		return Token{}, err
 	}
-	params := url.Values{"client_id": {svc.ClientID}}
-	if svc.Scope != "" {
-		params.Set("scope", svc.Scope)
+	params := url.Values{"client_id": {svc.Login.ClientID}}
+	if svc.Login.Scope != "" {
+		params.Set("scope", svc.Login.Scope)
 	}
-	if svc.Audience != "" {
-		params.Set("audience", svc.Audience)
+	if svc.Login.Audience != "" {
+		params.Set("audience", svc.Login.Audience)
 	}
-	code, verifier, err := authorize(ctx, authorization{name: name, endpoint: endpoints.Authorization, redirectURL: svc.RedirectURL, params: params}, opts)
+	code, verifier, err := authorize(ctx, authorization{name: name, endpoint: endpoints.Authorization, redirectURL: svc.Login.RedirectURL, params: params}, opts)
 	if err != nil {
 		return Token{}, err
 	}
 	form := url.Values{
 		"grant_type":    {"authorization_code"},
 		"code":          {code},
-		"redirect_uri":  {svc.RedirectURL},
-		"client_id":     {svc.ClientID},
+		"redirect_uri":  {svc.Login.RedirectURL},
+		"client_id":     {svc.Login.ClientID},
 		"code_verifier": {verifier},
 	}
 	tok, err := tokenRequest(ctx, endpoints.Token, form, Token{})

@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"time"
 
@@ -73,12 +72,6 @@ const DefaultEgressProxyHostGateway = "host-gateway"
 // EgressProxyHost is the name containers reach the host's egress proxy by.
 const EgressProxyHost = "host.docker.internal"
 
-// Defaults for egress_proxy.oauth.NAME.inject.
-const (
-	DefaultInjectHeader = "Authorization"
-	DefaultInjectFormat = "Bearer {token}"
-)
-
 // EgressProxyServiceHosts lists the hosts of the proxy's built-in services.
 // OAuth services can't claim them.
 func EgressProxyServiceHosts() map[string][]string {
@@ -97,32 +90,79 @@ type EgressProxy struct {
 	Listen string `yaml:"listen" json:"listen"`
 	// What `host.docker.internal` resolves to in containers, passed to `docker run --add-host`: `host-gateway`, which Docker replaces with the host's address, or an IP address. Set the Docker bridge address, usually `172.17.0.1`, if Docker rejects `host-gateway` with `invalid IP`, which happens when the daemon knows no gateway address.
 	HostGateway string `yaml:"host_gateway" json:"host_gateway"`
-	// OAuth services, by name. For each, `isodev egress-proxy oauth login NAME` signs you in with the authorization code flow and PKCE, and the proxy adds the access token to requests to the service's hosts, refreshing it when it expires. Names use lowercase letters, digits and `-`.
-	OAuth map[string]OAuthService `yaml:"oauth" json:"oauth"`
-	// API keys for other services, by name. Store each key with `isodev egress-proxy api-key set NAME`. The proxy replaces the key in the headers that a container's request carries, so the container only needs a placeholder. GitHub, Claude and Codex have commands of their own and can't be listed here. Names use lowercase letters, digits and `-`.
-	APIKeys map[string]APIKey `yaml:"api_keys" json:"api_keys"`
-	// Credential helpers, by name: host commands whose output a container can ask the proxy for, for a credential that must be in the container itself because the proxy can't add it to requests. Unlike the proxy's other credentials, a released one can be read and copied by everything in the container, so make the command print something short-lived and narrow. Names use lowercase letters, digits and `-`.
-	CredentialHelpers map[string]CredentialHelper `yaml:"credential_helpers" json:"credential_helpers"`
+	// OAuth services. For each, `isodev egress-proxy oauth login NAME` signs you in with the authorization code flow and PKCE, and the proxy adds the access token to requests to the service's hosts, refreshing it when it expires.
+	OAuth []OAuthService `yaml:"oauth" json:"oauth"`
+	// API keys for other services. Store each key with `isodev egress-proxy api-key set NAME`; `modify_headers` says how the proxy puts it into requests, so a container only needs a placeholder. GitHub, Claude and Codex have commands of their own and can't be listed here.
+	APIKeys []APIKey `yaml:"api_keys" json:"api_keys"`
+	// Credential helpers: host commands whose output a container can ask the proxy for, for a credential that must be in the container itself because the proxy can't add it to requests. Unlike the proxy's other credentials, a released one can be read and copied by everything in the container, so make the command print something short-lived and narrow.
+	CredentialHelpers []CredentialHelper `yaml:"credential_helpers" json:"credential_helpers"`
 }
-
-// DefaultAPIKeyFormat is the header value of an api_keys replace entry
-// without a format.
-const DefaultAPIKeyFormat = "{token}"
 
 // APIKey is a service whose requests carry a stored key.
 type APIKey struct {
+	// Name of the service, used in commands. It must be unique in the list. Use lowercase letters, digits and `-`.
+	Name string `yaml:"name" json:"name" jsonschema:"required"`
 	// Hosts whose HTTPS requests get the key, such as `opencode.ai`. Each host belongs to one service. After changing hosts, replace the CA with `isodev egress-proxy ca rotate`.
 	Hosts []string `yaml:"hosts" json:"hosts" jsonschema:"required"`
-	// The headers that can carry the key. A header is replaced only in requests that already have it, whatever its value, so a client chooses how it authenticates and requests without a credential stay that way. List several when a service takes the key in different headers, such as `Authorization` for one API and `X-Api-Key` for another.
-	Replace []HeaderFormat `yaml:"replace" json:"replace" jsonschema:"required"`
+	// How the key gets into requests to the hosts.
+	ModifyHeaders ModifyHeaders `yaml:"modify_headers" json:"modify_headers" jsonschema:"required"`
 }
 
-// HeaderFormat is a header that carries a key, and how.
-type HeaderFormat struct {
+// ModifyHeaders says how a credential gets into a request. In each value,
+// `{token}` stands for the credential.
+type ModifyHeaders struct {
+	// Headers set on every request to the hosts, whether or not the request has them. Use it when the client can't send the header the service wants. Every request to the hosts then carries the credential, also one that asked for none, so use it only for hosts that serve nothing else.
+	Set []HeaderValue `yaml:"set" json:"set"`
+	// Headers replaced only in requests that already have them, whatever their value. The client then chooses how it authenticates, and a request without a credential stays that way. List several when a service takes the credential in different headers, such as `Authorization` for one API and `X-Api-Key` for another.
+	Replace []HeaderValue `yaml:"replace" json:"replace"`
+	// Headers removed from every request, such as a placeholder `X-Api-Key` that the client insists on sending next to a header from `set`.
+	Remove []string `yaml:"remove" json:"remove"`
+}
+
+// HeaderValue is a header and the value it gets.
+type HeaderValue struct {
 	// Header name, such as `Authorization` or `X-Api-Key`.
-	Header string `yaml:"header" json:"header" jsonschema:"required"`
-	// Header value, where `{token}` is replaced with the key, such as `Bearer {token}`.
-	Format string `yaml:"format" json:"format"`
+	Name string `yaml:"name" json:"name" jsonschema:"required"`
+	// Header value, where `{token}` is replaced with the credential, such as `Bearer {token}`, or `{token}` for the credential alone.
+	Value string `yaml:"value" json:"value" jsonschema:"required"`
+}
+
+// validate checks the rules. Errors name fields relative to field.
+func (m ModifyHeaders) validate(field string) error {
+	if len(m.Set) == 0 && len(m.Replace) == 0 {
+		return fmt.Errorf("%s: list at least one header under set or replace", field)
+	}
+	seen := map[string]string{}
+	claim := func(header, list string) error {
+		if !headerToken.MatchString(header) {
+			return fmt.Errorf("%s.%s: invalid header name %q", field, list, header)
+		}
+		canonical := strings.ToLower(header)
+		if other, taken := seen[canonical]; taken {
+			return fmt.Errorf("%s.%s: header %s is already listed under %s", field, list, header, other)
+		}
+		seen[canonical] = list
+		return nil
+	}
+	for _, l := range []struct {
+		name    string
+		headers []HeaderValue
+	}{{"set", m.Set}, {"replace", m.Replace}} {
+		for i, h := range l.headers {
+			if err := claim(h.Name, l.name); err != nil {
+				return err
+			}
+			if !strings.Contains(h.Value, "{token}") || strings.ContainsAny(h.Value, "\r\n\x00") {
+				return fmt.Errorf("%s.%s[%d].value: %q must contain {token}", field, l.name, i, h.Value)
+			}
+		}
+	}
+	for _, h := range m.Remove {
+		if err := claim(h, "remove"); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Approval modes of a credential helper.
@@ -133,6 +173,8 @@ const (
 
 // CredentialHelper is a host command whose output containers can request.
 type CredentialHelper struct {
+	// Name of the helper, which containers ask for it by, used in commands. It must be unique in the list. Use lowercase letters, digits and `-`.
+	Name string `yaml:"name" json:"name" jsonschema:"required"`
 	// Command and arguments that print the credential on standard output. It runs on the host as the proxy's user, without a shell, and containers can't add to or change its arguments. Use an absolute path, or set `PATH` in `environment`: as a service, the proxy has a minimal `PATH`.
 	Command []string `yaml:"command" json:"command" jsonschema:"required"`
 	// Environment variables for the command, added to the proxy's own, such as `AWS_PROFILE`.
@@ -163,10 +205,50 @@ func (e EgressProxy) containerURL(user *url.Userinfo) string {
 	return (&url.URL{Scheme: "http", User: user, Host: net.JoinHostPort(EgressProxyHost, port)}).String()
 }
 
+// OAuthService returns the OAuth service called name.
+func (e EgressProxy) OAuthService(name string) (OAuthService, bool) {
+	for _, s := range e.OAuth {
+		if s.Name == name {
+			return s, true
+		}
+	}
+	return OAuthService{}, false
+}
+
+// APIKey returns the api_keys service called name.
+func (e EgressProxy) APIKey(name string) (APIKey, bool) {
+	for _, k := range e.APIKeys {
+		if k.Name == name {
+			return k, true
+		}
+	}
+	return APIKey{}, false
+}
+
+// CredentialHelper returns the credential helper called name.
+func (e EgressProxy) CredentialHelper(name string) (CredentialHelper, bool) {
+	for _, h := range e.CredentialHelpers {
+		if h.Name == name {
+			return h, true
+		}
+	}
+	return CredentialHelper{}, false
+}
+
 // OAuthService is a service whose requests get an OAuth access token.
 type OAuthService struct {
+	// Name of the service, used in commands. It must be unique in the list. Use lowercase letters, digits and `-`.
+	Name string `yaml:"name" json:"name" jsonschema:"required"`
 	// Hosts whose HTTPS requests get the token, such as `ai-gateway.example.com`. Each host belongs to one service. After changing hosts, replace the CA with `isodev egress-proxy ca rotate`, because the CA is limited to the proxied hosts and their subdomains.
 	Hosts []string `yaml:"hosts" json:"hosts" jsonschema:"required"`
+	// How `isodev egress-proxy oauth login` signs you in to the service.
+	Login OAuthLogin `yaml:"login" json:"login" jsonschema:"required"`
+	// How the access token gets into requests to the hosts.
+	ModifyHeaders ModifyHeaders `yaml:"modify_headers" json:"modify_headers" jsonschema:"required"`
+}
+
+// OAuthLogin is how a login to an OAuth service is made.
+type OAuthLogin struct {
 	// Issuer URL. Its endpoints are discovered from `/.well-known/openid-configuration`, or `/.well-known/oauth-authorization-server`.
 	Issuer string `yaml:"issuer" json:"issuer" jsonschema:"required"`
 	// Client ID of a public client: no client secret is used.
@@ -177,18 +259,6 @@ type OAuthService struct {
 	Scope string `yaml:"scope" json:"scope"`
 	// Redirect URL registered with the issuer, such as `http://localhost:9876/callback`. It must be an `http` URL on `localhost` or `127.0.0.1` with a port: `oauth login` listens there until the login completes.
 	RedirectURL string `yaml:"redirect_url" json:"redirect_url" jsonschema:"required"`
-	// How the token is added to requests.
-	Inject Inject `yaml:"inject" json:"inject"`
-}
-
-// Inject describes how a token is added to a request.
-type Inject struct {
-	// Header that carries the token. A header of the same name sent by the container is replaced.
-	Header string `yaml:"header" json:"header"`
-	// Header value, where `{token}` is replaced with the access token.
-	Format string `yaml:"format" json:"format"`
-	// Headers removed from the request, such as a placeholder `X-Api-Key` that the client insists on sending.
-	Remove []string `yaml:"remove" json:"remove"`
 }
 
 // Git worktree modes.
@@ -390,7 +460,7 @@ func Load() (Config, error) {
 }
 
 var (
-	oauthName   = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
+	entryName   = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
 	hostName    = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]([a-z0-9-]*[a-z0-9])?$`)
 	headerToken = regexp.MustCompile("^[A-Za-z0-9!#$%&'*+.^_`|~-]+$")
 )
@@ -420,106 +490,78 @@ func (e *EgressProxy) validate() error {
 			owner[h] = "the built-in " + service + " service"
 		}
 	}
-	names := make([]string, 0, len(e.OAuth))
-	for name := range e.OAuth {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		s := e.OAuth[name]
-		field := "oauth." + name
-		if !oauthName.MatchString(name) {
-			return fmt.Errorf("oauth: invalid service name %q; use lowercase letters, digits and -", name)
+	// checkName validates the name of entry i of a list and returns the
+	// prefix for errors about its fields.
+	checkName := func(list string, i int, name string, seen map[string]bool) (string, error) {
+		switch {
+		case name == "":
+			return "", fmt.Errorf("%s[%d].name is required", list, i)
+		case !entryName.MatchString(name):
+			return "", fmt.Errorf("%s[%d].name: invalid name %q; use lowercase letters, digits and -", list, i, name)
+		case seen[name]:
+			return "", fmt.Errorf("%s[%d].name: %q is used twice; names must be unique", list, i, name)
 		}
-		if len(s.Hosts) == 0 {
+		seen[name] = true
+		return list + "." + name, nil
+	}
+	claimHosts := func(field string, hosts []string) error {
+		if len(hosts) == 0 {
 			return fmt.Errorf("%s.hosts: at least one host is required", field)
 		}
-		for _, h := range s.Hosts {
+		for _, h := range hosts {
 			if !hostName.MatchString(h) {
 				return fmt.Errorf("%s.hosts: %q must be a lowercase host name without a scheme, port or wildcard", field, h)
 			}
 			if other, taken := owner[h]; taken {
 				return fmt.Errorf("%s.hosts: %s already belongs to %s", field, h, other)
 			}
-			owner[h] = "oauth." + name
+			owner[h] = field
 		}
-		issuer, err := url.Parse(s.Issuer)
+		return nil
+	}
+	seen := map[string]bool{}
+	for i, s := range e.OAuth {
+		field, err := checkName("oauth", i, s.Name, seen)
+		if err != nil {
+			return err
+		}
+		if err := claimHosts(field, s.Hosts); err != nil {
+			return err
+		}
+		issuer, err := url.Parse(s.Login.Issuer)
 		if err != nil || issuer.Host == "" || issuer.RawQuery != "" || issuer.Fragment != "" || (issuer.Scheme != "https" && (issuer.Scheme != "http" || !isLoopbackHost(issuer.Hostname()))) {
-			return fmt.Errorf("%s.issuer: %q must be an https URL", field, s.Issuer)
+			return fmt.Errorf("%s.login.issuer: %q must be an https URL", field, s.Login.Issuer)
 		}
-		if s.ClientID == "" {
-			return fmt.Errorf("%s.client_id is required", field)
+		if s.Login.ClientID == "" {
+			return fmt.Errorf("%s.login.client_id is required", field)
 		}
-		redirect, err := url.Parse(s.RedirectURL)
+		redirect, err := url.Parse(s.Login.RedirectURL)
 		if err != nil || redirect.Scheme != "http" || !isLoopbackHost(redirect.Hostname()) || redirect.Port() == "" || redirect.RawQuery != "" || redirect.Fragment != "" {
-			return fmt.Errorf("%s.redirect_url: %q must be an http URL on localhost or 127.0.0.1 with a port, such as http://localhost:9876/callback", field, s.RedirectURL)
+			return fmt.Errorf("%s.login.redirect_url: %q must be an http URL on localhost or 127.0.0.1 with a port, such as http://localhost:9876/callback", field, s.Login.RedirectURL)
 		}
-		if s.Inject.Header == "" {
-			s.Inject.Header = DefaultInjectHeader
+		if err := s.ModifyHeaders.validate(field + ".modify_headers"); err != nil {
+			return err
 		}
-		if s.Inject.Format == "" {
-			s.Inject.Format = DefaultInjectFormat
-		}
-		if !strings.Contains(s.Inject.Format, "{token}") || strings.ContainsAny(s.Inject.Format, "\r\n\x00") {
-			return fmt.Errorf("%s.inject.format: %q must contain {token}", field, s.Inject.Format)
-		}
-		for _, h := range append([]string{s.Inject.Header}, s.Inject.Remove...) {
-			if !headerToken.MatchString(h) {
-				return fmt.Errorf("%s.inject: invalid header name %q", field, h)
-			}
-		}
-		e.OAuth[name] = s
 	}
-	keyNames := make([]string, 0, len(e.APIKeys))
-	for name := range e.APIKeys {
-		keyNames = append(keyNames, name)
+	seen = map[string]bool{}
+	for i, k := range e.APIKeys {
+		field, err := checkName("api_keys", i, k.Name, seen)
+		if err != nil {
+			return err
+		}
+		if err := claimHosts(field, k.Hosts); err != nil {
+			return err
+		}
+		if err := k.ModifyHeaders.validate(field + ".modify_headers"); err != nil {
+			return err
+		}
 	}
-	sort.Strings(keyNames)
-	for _, name := range keyNames {
-		k := e.APIKeys[name]
-		field := "api_keys." + name
-		if !oauthName.MatchString(name) {
-			return fmt.Errorf("api_keys: invalid service name %q; use lowercase letters, digits and -", name)
-		}
-		if len(k.Hosts) == 0 {
-			return fmt.Errorf("%s.hosts: at least one host is required", field)
-		}
-		for _, h := range k.Hosts {
-			if !hostName.MatchString(h) {
-				return fmt.Errorf("%s.hosts: %q must be a lowercase host name without a scheme, port or wildcard", field, h)
-			}
-			if other, taken := owner[h]; taken {
-				return fmt.Errorf("%s.hosts: %s already belongs to %s", field, h, other)
-			}
-			owner[h] = "api_keys." + name
-		}
-		if len(k.Replace) == 0 {
-			return fmt.Errorf("%s.replace: at least one header is required", field)
-		}
-		seen := map[string]bool{}
-		for i := range k.Replace {
-			in := &k.Replace[i]
-			if !headerToken.MatchString(in.Header) {
-				return fmt.Errorf("%s.replace[%d]: invalid header name %q", field, i, in.Header)
-			}
-			canonical := strings.ToLower(in.Header)
-			if seen[canonical] {
-				return fmt.Errorf("%s.replace[%d]: header %s is listed twice", field, i, in.Header)
-			}
-			seen[canonical] = true
-			if in.Format == "" {
-				in.Format = DefaultAPIKeyFormat
-			}
-			if !strings.Contains(in.Format, "{token}") || strings.ContainsAny(in.Format, "\r\n\x00") {
-				return fmt.Errorf("%s.replace[%d].format: %q must contain {token}", field, i, in.Format)
-			}
-		}
-		e.APIKeys[name] = k
-	}
-	for name, h := range e.CredentialHelpers {
-		field := "credential_helpers." + name
-		if !oauthName.MatchString(name) {
-			return fmt.Errorf("credential_helpers: invalid helper name %q; use lowercase letters, digits and -", name)
+	seen = map[string]bool{}
+	for i := range e.CredentialHelpers {
+		h := &e.CredentialHelpers[i]
+		field, err := checkName("credential_helpers", i, h.Name, seen)
+		if err != nil {
+			return err
 		}
 		if len(h.Command) == 0 || h.Command[0] == "" {
 			return fmt.Errorf("%s.command is required", field)
@@ -541,7 +583,6 @@ func (e *EgressProxy) validate() error {
 				return fmt.Errorf("%s.cache: %q must be a duration such as 10m", field, h.Cache)
 			}
 		}
-		e.CredentialHelpers[name] = h
 	}
 	return nil
 }

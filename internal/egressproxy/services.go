@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -58,9 +57,9 @@ func (s *Server) applyRules(r *http.Request, rules []headerRule) error {
 	return nil
 }
 
-// ruleService is a service that only applies header rules.
-func (s *Server) ruleService(name string, explicit bool, rules []headerRule) *service {
-	svc := &service{name: name, explicit: explicit, apply: func(_ context.Context, r *http.Request, _ string) error {
+// ruleService is a built-in service that only applies header rules.
+func (s *Server) ruleService(name string, rules []headerRule) *service {
+	svc := &service{name: name, apply: func(_ context.Context, r *http.Request, _ string) error {
 		return s.applyRules(r, rules)
 	}}
 	for _, rule := range rules {
@@ -81,32 +80,53 @@ func (s *Server) buildServices() {
 	add(&service{name: "github", secrets: []string{secretGitHub}, apply: s.applyGitHub}, config.EgressProxyServiceHosts()["github"]...)
 	// Claude Code sends Authorization with a subscription token and X-Api-Key
 	// with an API key; each is replaced with the stored one of its kind.
-	add(s.ruleService("claude", false, []headerRule{
+	add(s.ruleService("claude", []headerRule{
 		{"Authorization", "Bearer {token}", SecretClaudeOAuthToken, "no Claude OAuth token is stored; store one with: " + command + "claude set oauth-token"},
 		{"X-Api-Key", "{token}", SecretClaudeAPIKey, "no Claude API key is stored; store one with: " + command + "claude set api-key"},
 	}), "api.anthropic.com")
 	add(&service{name: "codex", secrets: []string{secretCodex}, apply: s.applyCodex, answer: s.answerCodex}, "chatgpt.com", "auth.openai.com")
-	add(s.ruleService("codex", false, []headerRule{
+	add(s.ruleService("codex", []headerRule{
 		{"Authorization", "Bearer {token}", SecretCodexAPIKey, "no OpenAI API key is stored; store one with: " + command + "codex set api-key"},
 	}), "api.openai.com")
-	names := make([]string, 0, len(s.cfg.OAuth))
-	for name := range s.cfg.OAuth {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		svc := s.cfg.OAuth[name]
+	for _, svc := range s.cfg.OAuth {
+		name := svc.Name
 		add(&service{name: "oauth." + name, secrets: []string{oauthSecret(name)}, explicit: true, apply: func(ctx context.Context, r *http.Request, _ string) error {
 			return s.applyOAuth(ctx, r, name, svc)
 		}}, svc.Hosts...)
 	}
-	for name, key := range s.cfg.APIKeys {
-		rules := make([]headerRule, 0, len(key.Replace))
-		for _, in := range key.Replace {
-			rules = append(rules, headerRule{in.Header, in.Format, APIKeySecret(name), "no API key is stored for " + name + "; store one with: " + command + "api-key set " + name})
-		}
-		add(s.ruleService("api_keys."+name, true, rules), key.Hosts...)
+	for _, key := range s.cfg.APIKeys {
+		name := key.Name
+		missing := "no API key is stored for " + name + "; store one with: " + command + "api-key set " + name
+		add(&service{name: "api_keys." + name, secrets: []string{APIKeySecret(name)}, explicit: true, apply: func(_ context.Context, r *http.Request, _ string) error {
+			return modifyHeaders(r, key.ModifyHeaders, func() (string, error) { return s.staticToken(APIKeySecret(name), missing) })
+		}}, key.Hosts...)
 	}
+}
+
+// modifyHeaders applies a service's header rules to a request. The token is
+// only fetched if a rule needs it, so a request that gets no credential also
+// causes no refresh and no error about a missing one.
+func modifyHeaders(r *http.Request, m config.ModifyHeaders, token func() (string, error)) error {
+	apply := append([]config.HeaderValue{}, m.Set...)
+	for _, h := range m.Replace {
+		if r.Header.Get(h.Name) != "" {
+			apply = append(apply, h)
+		}
+	}
+	for _, h := range m.Remove {
+		r.Header.Del(h)
+	}
+	if len(apply) == 0 {
+		return nil
+	}
+	value, err := token()
+	if err != nil {
+		return err
+	}
+	for _, h := range apply {
+		r.Header.Set(h.Name, strings.ReplaceAll(h.Value, "{token}", value))
+	}
+	return nil
 }
 
 // staticToken returns a stored token that is used as it is. missing is the
@@ -234,15 +254,7 @@ func (s *Server) oauthToken(ctx context.Context, name string, svc config.OAuthSe
 }
 
 func (s *Server) applyOAuth(ctx context.Context, r *http.Request, name string, svc config.OAuthService) error {
-	token, err := s.oauthToken(ctx, name, svc)
-	if err != nil {
-		return err
-	}
-	for _, h := range svc.Inject.Remove {
-		r.Header.Del(h)
-	}
-	r.Header.Set(svc.Inject.Header, strings.ReplaceAll(svc.Inject.Format, "{token}", token))
-	return nil
+	return modifyHeaders(r, svc.ModifyHeaders, func() (string, error) { return s.oauthToken(ctx, name, svc) })
 }
 
 // codexAuth returns the Codex login with an access token that is valid for a

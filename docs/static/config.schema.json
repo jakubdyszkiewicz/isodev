@@ -4,6 +4,10 @@
   "$defs": {
     "APIKey": {
       "properties": {
+        "name": {
+          "type": "string",
+          "description": "Name of the service, used in commands. It must be unique in the list. Use lowercase letters, digits and `-`."
+        },
         "hosts": {
           "items": {
             "type": "string"
@@ -11,19 +15,17 @@
           "type": "array",
           "description": "Hosts whose HTTPS requests get the key, such as `opencode.ai`. Each host belongs to one service. After changing hosts, replace the CA with `isodev egress-proxy ca rotate`."
         },
-        "replace": {
-          "items": {
-            "$ref": "#/$defs/HeaderFormat"
-          },
-          "type": "array",
-          "description": "The headers that can carry the key. A header is replaced only in requests that already have it, whatever its value, so a client chooses how it authenticates and requests without a credential stay that way. List several when a service takes the key in different headers, such as `Authorization` for one API and `X-Api-Key` for another."
+        "modify_headers": {
+          "$ref": "#/$defs/ModifyHeaders",
+          "description": "How the key gets into requests to the hosts."
         }
       },
       "additionalProperties": false,
       "type": "object",
       "required": [
+        "name",
         "hosts",
-        "replace"
+        "modify_headers"
       ],
       "description": "APIKey is a service whose requests carry a stored key."
     },
@@ -48,6 +50,10 @@
     },
     "CredentialHelper": {
       "properties": {
+        "name": {
+          "type": "string",
+          "description": "Name of the helper, which containers ask for it by, used in commands. It must be unique in the list. Use lowercase letters, digits and `-`."
+        },
         "command": {
           "items": {
             "type": "string"
@@ -79,6 +85,7 @@
       "additionalProperties": false,
       "type": "object",
       "required": [
+        "name",
         "command"
       ],
       "description": "CredentialHelper is a host command whose output containers can request."
@@ -100,25 +107,25 @@
           "default": "host-gateway"
         },
         "oauth": {
-          "additionalProperties": {
+          "items": {
             "$ref": "#/$defs/OAuthService"
           },
-          "type": "object",
-          "description": "OAuth services, by name. For each, `isodev egress-proxy oauth login NAME` signs you in with the authorization code flow and PKCE, and the proxy adds the access token to requests to the service's hosts, refreshing it when it expires. Names use lowercase letters, digits and `-`."
+          "type": "array",
+          "description": "OAuth services. For each, `isodev egress-proxy oauth login NAME` signs you in with the authorization code flow and PKCE, and the proxy adds the access token to requests to the service's hosts, refreshing it when it expires."
         },
         "api_keys": {
-          "additionalProperties": {
+          "items": {
             "$ref": "#/$defs/APIKey"
           },
-          "type": "object",
-          "description": "API keys for other services, by name. Store each key with `isodev egress-proxy api-key set NAME`. The proxy replaces the key in the headers that a container's request carries, so the container only needs a placeholder. GitHub, Claude and Codex have commands of their own and can't be listed here. Names use lowercase letters, digits and `-`."
+          "type": "array",
+          "description": "API keys for other services. Store each key with `isodev egress-proxy api-key set NAME`; `modify_headers` says how the proxy puts it into requests, so a container only needs a placeholder. GitHub, Claude and Codex have commands of their own and can't be listed here."
         },
         "credential_helpers": {
-          "additionalProperties": {
+          "items": {
             "$ref": "#/$defs/CredentialHelper"
           },
-          "type": "object",
-          "description": "Credential helpers, by name: host commands whose output a container can ask the proxy for, for a credential that must be in the container itself because the proxy can't add it to requests. Unlike the proxy's other credentials, a released one can be read and copied by everything in the container, so make the command print something short-lived and narrow. Names use lowercase letters, digits and `-`."
+          "type": "array",
+          "description": "Credential helpers: host commands whose output a container can ask the proxy for, for a credential that must be in the container itself because the proxy can't add it to requests. Unlike the proxy's other credentials, a released one can be read and copied by everything in the container, so make the command print something short-lived and narrow."
         }
       },
       "additionalProperties": false,
@@ -155,48 +162,24 @@
       "type": "object",
       "description": "GitWorktree configures how linked Git worktrees work in containers."
     },
-    "HeaderFormat": {
+    "HeaderValue": {
       "properties": {
-        "header": {
+        "name": {
           "type": "string",
           "description": "Header name, such as `Authorization` or `X-Api-Key`."
         },
-        "format": {
+        "value": {
           "type": "string",
-          "description": "Header value, where `{token}` is replaced with the key, such as `Bearer {token}`.",
-          "default": "{token}"
+          "description": "Header value, where `{token}` is replaced with the credential, such as `Bearer {token}`, or `{token}` for the credential alone."
         }
       },
       "additionalProperties": false,
       "type": "object",
       "required": [
-        "header"
+        "name",
+        "value"
       ],
-      "description": "HeaderFormat is a header that carries a key, and how."
-    },
-    "Inject": {
-      "properties": {
-        "header": {
-          "type": "string",
-          "description": "Header that carries the token. A header of the same name sent by the container is replaced.",
-          "default": "Authorization"
-        },
-        "format": {
-          "type": "string",
-          "description": "Header value, where `{token}` is replaced with the access token.",
-          "default": "Bearer {token}"
-        },
-        "remove": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array",
-          "description": "Headers removed from the request, such as a placeholder `X-Api-Key` that the client insists on sending."
-        }
-      },
-      "additionalProperties": false,
-      "type": "object",
-      "description": "Inject describes how a token is added to a request."
+      "description": "HeaderValue is a header and the value it gets."
     },
     "Lifecycle": {
       "properties": {
@@ -216,6 +199,34 @@
       "additionalProperties": false,
       "type": "object",
       "description": "Lifecycle configures the container lifecycle."
+    },
+    "ModifyHeaders": {
+      "properties": {
+        "set": {
+          "items": {
+            "$ref": "#/$defs/HeaderValue"
+          },
+          "type": "array",
+          "description": "Headers set on every request to the hosts, whether or not the request has them. Use it when the client can't send the header the service wants. Every request to the hosts then carries the credential, also one that asked for none, so use it only for hosts that serve nothing else."
+        },
+        "replace": {
+          "items": {
+            "$ref": "#/$defs/HeaderValue"
+          },
+          "type": "array",
+          "description": "Headers replaced only in requests that already have them, whatever their value. The client then chooses how it authenticates, and a request without a credential stays that way. List several when a service takes the credential in different headers, such as `Authorization` for one API and `X-Api-Key` for another."
+        },
+        "remove": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Headers removed from every request, such as a placeholder `X-Api-Key` that the client insists on sending next to a header from `set`."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "ModifyHeaders says how a credential gets into a request."
     },
     "Mount": {
       "properties": {
@@ -248,15 +259,8 @@
       ],
       "description": "Mount is a host path or Docker volume mounted into each new container."
     },
-    "OAuthService": {
+    "OAuthLogin": {
       "properties": {
-        "hosts": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array",
-          "description": "Hosts whose HTTPS requests get the token, such as `ai-gateway.example.com`. Each host belongs to one service. After changing hosts, replace the CA with `isodev egress-proxy ca rotate`, because the CA is limited to the proxied hosts and their subdomains."
-        },
         "issuer": {
           "type": "string",
           "description": "Issuer URL. Its endpoints are discovered from `/.well-known/openid-configuration`, or `/.well-known/oauth-authorization-server`."
@@ -276,19 +280,46 @@
         "redirect_url": {
           "type": "string",
           "description": "Redirect URL registered with the issuer, such as `http://localhost:9876/callback`. It must be an `http` URL on `localhost` or `127.0.0.1` with a port: `oauth login` listens there until the login completes."
-        },
-        "inject": {
-          "$ref": "#/$defs/Inject",
-          "description": "How the token is added to requests."
         }
       },
       "additionalProperties": false,
       "type": "object",
       "required": [
-        "hosts",
         "issuer",
         "client_id",
         "redirect_url"
+      ],
+      "description": "OAuthLogin is how a login to an OAuth service is made."
+    },
+    "OAuthService": {
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Name of the service, used in commands. It must be unique in the list. Use lowercase letters, digits and `-`."
+        },
+        "hosts": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Hosts whose HTTPS requests get the token, such as `ai-gateway.example.com`. Each host belongs to one service. After changing hosts, replace the CA with `isodev egress-proxy ca rotate`, because the CA is limited to the proxied hosts and their subdomains."
+        },
+        "login": {
+          "$ref": "#/$defs/OAuthLogin",
+          "description": "How `isodev egress-proxy oauth login` signs you in to the service."
+        },
+        "modify_headers": {
+          "$ref": "#/$defs/ModifyHeaders",
+          "description": "How the access token gets into requests to the hosts."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "name",
+        "hosts",
+        "login",
+        "modify_headers"
       ],
       "description": "OAuthService is a service whose requests get an OAuth access token."
     },

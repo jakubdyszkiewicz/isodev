@@ -265,7 +265,28 @@ func runCLI(t *testing.T, stdin string, args ...string) (string, error) {
 }
 
 func TestEgressProxySecrets(t *testing.T) {
-	testutil.Config(t, "egress_proxy:\n  oauth:\n    gateway:\n      hosts: [gateway.example.com]\n      issuer: https://login.example.com\n      client_id: xyz\n      redirect_url: http://localhost:9876/callback\n  api_keys:\n    opencode-go:\n      hosts: [opencode.ai]\n      replace:\n        - header: Authorization\n          format: Bearer {token}\n        - header: X-Api-Key\n")
+	testutil.Config(t, `egress_proxy:
+  oauth:
+    - name: gateway
+      hosts: [gateway.example.com]
+      login:
+        issuer: https://login.example.com
+        client_id: xyz
+        redirect_url: http://localhost:9876/callback
+      modify_headers:
+        set:
+          - name: Authorization
+            value: "Bearer {token}"
+  api_keys:
+    - name: opencode-go
+      hosts: [opencode.ai]
+      modify_headers:
+        replace:
+          - name: Authorization
+            value: "Bearer {token}"
+          - name: X-Api-Key
+            value: "{token}"
+`)
 	secretFile := func(name string) string { return filepath.Join(paths.SecretsDir(), name) }
 
 	// Tokens come from standard input and are stored without the newline.
