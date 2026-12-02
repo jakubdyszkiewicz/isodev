@@ -5,7 +5,7 @@ weight: 9
 
 ## Containers and networks
 
-Each workspace gets one container and one Docker bridge network, both named after a hash of the workspace's path (`isodev-<hash>` and `isodev-<hash>-net`). The container's hostname is its name. Containers and networks carry the `isodev.managed=true` and `isodev.workspace=<path>` labels, which `isodev ls` and `isodev ps` use.
+Each workspace gets one container and one Docker bridge network, both named after a hash of the workspace's path (`isodev-<hash>` and `isodev-<hash>-net`). The container's hostname is its name. Isodev doesn't publish ports; see [Networking](../networking) for how to reach servers in a container. Containers and networks carry the `isodev.managed=true` and `isodev.workspace=<path>` labels, which `isodev ls` and `isodev ps` use.
 
 The workspace is bind-mounted into the container, so files stay on the host. Everything else in the container, including its home directory, is private and removed with the container.
 

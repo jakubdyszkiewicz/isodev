@@ -34,6 +34,8 @@ Each guide adds one feature to your containers and comes with a complete, tested
 
 ## Network
 
+To reach servers in a container without Tailscale, see [Networking](../networking).
+
 {{< cards >}}
   {{< card link="tailscale" title="Tailscale" subtitle="Each container on your tailnet." >}}
   {{< card link="tailscale-userspace" title="Tailscale (userspace)" subtitle="Each container on your tailnet, with no extra Docker permissions." >}}
