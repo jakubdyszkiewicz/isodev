@@ -15,6 +15,8 @@ func TestLoad(t *testing.T) {
 	dir := testutil.Config(t, `image: test:latest
 privileged: true
 runtime: sysbox-runc
+cap_add: [NET_ADMIN]
+devices: [/dev/net/tun]
 command: [sleep, infinity]
 environment:
   HELLO: world
@@ -49,7 +51,7 @@ git_worktree:
 	if cfg.GitWorktree.Mode != GitWorktreeReplace {
 		t.Fatalf("git_worktree.mode = %q", cfg.GitWorktree.Mode)
 	}
-	if cfg.Image != "test:latest" || !cfg.Privileged || cfg.Runtime != "sysbox-runc" || cfg.Environment["HELLO"] != "world" || !reflect.DeepEqual(cfg.Volumes, want) {
+	if cfg.Image != "test:latest" || !cfg.Privileged || cfg.Runtime != "sysbox-runc" || !reflect.DeepEqual(cfg.CapAdd, []string{"NET_ADMIN"}) || !reflect.DeepEqual(cfg.Devices, []string{"/dev/net/tun"}) || cfg.Environment["HELLO"] != "world" || !reflect.DeepEqual(cfg.Volumes, want) {
 		t.Fatalf("unexpected configuration: %+v", cfg)
 	}
 	wantScripts := []Script{{File: filepath.Join(dir, "create.sh")}, {File: filepath.Join(paths.Home, "second.sh")}}
@@ -93,6 +95,8 @@ func TestLoadRejectsInvalidInput(t *testing.T) {
 		"volumes:\n  - type: volume\n    source: ../escape\n    target: /data\n",
 		"volumes:\n  - type: volume\n    target: /data\n  - type: volume\n    target: /data/\n",
 		"volumes:\n  - type: tmpfs\n    target: /data\n",
+		"cap_add: ['']\n",
+		"devices: [dev/net/tun]\n",
 	} {
 		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
 			t.Fatal(err)

@@ -94,6 +94,12 @@ func runArgs(r Record, cfg config.Config) ([]string, error) {
 	if cfg.Runtime != "" {
 		args = append(args, "--runtime", cfg.Runtime)
 	}
+	for _, c := range cfg.CapAdd {
+		args = append(args, "--cap-add", c)
+	}
+	for _, d := range cfg.Devices {
+		args = append(args, "--device", d)
+	}
 	keys := make([]string, 0, len(cfg.Environment))
 	for k := range cfg.Environment {
 		keys = append(keys, k)

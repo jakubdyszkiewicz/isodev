@@ -42,6 +42,6 @@ Each container joins as a device named after its container, `isodev-<hash>`; `is
 
 ## Trade-offs
 
-- **Containers are privileged.** See [Security](../../security).
+- **Containers can manage their own network.** Tailscale needs the `NET_ADMIN` capability and the `/dev/net/tun` device to create its network device, but not a privileged container. With `NET_ADMIN`, root in the container can change the container's interfaces, routes and firewall rules; it doesn't affect the host's network. See [Security](../../security).
 - **Containers are on your tailnet.** Use the key's tag in your access rules to limit what they can reach, and who can reach them.
 - **Without an ephemeral key, removed containers stay on the tailnet** as offline devices until you remove them in the admin console.

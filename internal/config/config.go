@@ -43,6 +43,10 @@ type Config struct {
 	Privileged bool `yaml:"privileged" json:"privileged"`
 	// OCI runtime for new containers, passed to `docker run --runtime`. The runtime must be registered with the Docker daemon. For example, `sysbox-runc` from [Sysbox](https://github.com/nestybox/sysbox) runs Docker-in-Docker without `privileged`. When unset, Docker uses its default runtime.
 	Runtime string `yaml:"runtime" json:"runtime"`
+	// Linux capabilities added to new containers, each passed to `docker run --cap-add`, such as `NET_ADMIN`. Use them instead of `privileged` when a container needs only specific privileges. Each capability gives the container more access to the host.
+	CapAdd []string `yaml:"cap_add" json:"cap_add"`
+	// Host devices added to new containers, each passed to `docker run --device`, in the Compose short form `HOST_PATH[:CONTAINER_PATH[:PERMISSIONS]]`, such as `/dev/net/tun`. On macOS, the paths are in Docker's Linux VM.
+	Devices []string `yaml:"devices" json:"devices"`
 	// Fixed environment variables set when a container is created. Values are strings; variable interpolation is not supported.
 	Environment map[string]string `yaml:"environment" json:"environment"`
 	// Mounts added to each new container, in the Compose long form: host directories and files, and Docker volumes. Isodev adds the workspace mount itself. Mounted sources are visible to the container even when read-only.
@@ -162,6 +166,16 @@ func Load() (Config, error) {
 	for k := range cfg.Environment {
 		if k == "" || strings.ContainsAny(k, "=\x00") {
 			return cfg, fmt.Errorf("invalid environment variable name %q", k)
+		}
+	}
+	for i, c := range cfg.CapAdd {
+		if c == "" || strings.ContainsAny(c, " \x00") {
+			return cfg, fmt.Errorf("cap_add[%d]: invalid capability %q", i, c)
+		}
+	}
+	for i, d := range cfg.Devices {
+		if !strings.HasPrefix(d, "/") || strings.ContainsRune(d, 0) {
+			return cfg, fmt.Errorf("devices[%d]: %q must start with an absolute host path", i, d)
 		}
 	}
 	for _, name := range cfg.Lifecycle.OnExec.ForwardEnvVars {

@@ -18,6 +18,8 @@ func TestRunArgs(t *testing.T) {
 	testutil.Config(t, `image: test:latest
 privileged: true
 runtime: sysbox-runc
+cap_add: [NET_ADMIN, SYS_PTRACE]
+devices: [/dev/net/tun, "/dev/fuse:/dev/fuse:rwm"]
 environment:
   HELLO: world
 volumes:
@@ -39,7 +41,7 @@ volumes:
 		t.Fatal(err)
 	}
 	joined := strings.Join(args, " ")
-	for _, expected := range []string{"--privileged", "--runtime sysbox-runc", "--env HELLO=world", "--label isodev.managed=true", "--label isodev.workspace=/tmp/ws", "source=" + filepath.Join(paths.Home, "credentials"), "target=/run/secrets/credentials,readonly", "test:latest sleep infinity"} {
+	for _, expected := range []string{"--privileged", "--runtime sysbox-runc", "--cap-add NET_ADMIN --cap-add SYS_PTRACE", "--device /dev/net/tun --device /dev/fuse:/dev/fuse:rwm", "--env HELLO=world", "--label isodev.managed=true", "--label isodev.workspace=/tmp/ws", "source=" + filepath.Join(paths.Home, "credentials"), "target=/run/secrets/credentials,readonly", "test:latest sleep infinity"} {
 		if !strings.Contains(joined, expected) {
 			t.Errorf("missing %q in %q", expected, joined)
 		}
@@ -72,7 +74,7 @@ func TestVolumeMounts(t *testing.T) {
 			t.Errorf("missing %q in %q", want, joined)
 		}
 	}
-	for _, unwanted := range []string{"--privileged", "--runtime"} {
+	for _, unwanted := range []string{"--privileged", "--runtime", "--cap-add", "--device"} {
 		if strings.Contains(joined, unwanted) {
 			t.Errorf("unexpected %q in %q", unwanted, joined)
 		}

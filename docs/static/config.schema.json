@@ -159,6 +159,20 @@
       "type": "string",
       "description": "OCI runtime for new containers, passed to `docker run --runtime`. The runtime must be registered with the Docker daemon. For example, `sysbox-runc` from [Sysbox](https://github.com/nestybox/sysbox) runs Docker-in-Docker without `privileged`. When unset, Docker uses its default runtime."
     },
+    "cap_add": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array",
+      "description": "Linux capabilities added to new containers, each passed to `docker run --cap-add`, such as `NET_ADMIN`. Use them instead of `privileged` when a container needs only specific privileges. Each capability gives the container more access to the host."
+    },
+    "devices": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array",
+      "description": "Host devices added to new containers, each passed to `docker run --device`, in the Compose short form `HOST_PATH[:CONTAINER_PATH[:PERMISSIONS]]`, such as `/dev/net/tun`. On macOS, the paths are in Docker's Linux VM."
+    },
     "environment": {
       "additionalProperties": {
         "type": "string"

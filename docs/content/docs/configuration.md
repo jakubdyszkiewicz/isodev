@@ -94,6 +94,18 @@ string
 
 OCI runtime for new containers, passed to `docker run --runtime`. The runtime must be registered with the Docker daemon. For example, `sysbox-runc` from [Sysbox](https://github.com/nestybox/sysbox) runs Docker-in-Docker without `privileged`. When unset, Docker uses its default runtime.
 
+### `cap_add`
+
+list of strings
+
+Linux capabilities added to new containers, each passed to `docker run --cap-add`, such as `NET_ADMIN`. Use them instead of `privileged` when a container needs only specific privileges. Each capability gives the container more access to the host.
+
+### `devices`
+
+list of strings
+
+Host devices added to new containers, each passed to `docker run --device`, in the Compose short form `HOST_PATH[:CONTAINER_PATH[:PERMISSIONS]]`, such as `/dev/net/tun`. On macOS, the paths are in Docker's Linux VM.
+
 ### `environment`
 
 map of strings
@@ -200,4 +212,4 @@ How Isodev handles a workspace that is a linked Git worktree. A worktree's `.git
 
 ## Applying changes
 
-Changes to `image`, `build`, `command`, `privileged`, `runtime`, `environment` and `volumes` apply only to new containers. Run `isodev up --recreate` to replace a workspace's container; its workspace files and private volumes stay, but the rest of its private filesystem is removed. Add `--renew-volumes` to empty the private volumes too. Changes to `on_start` apply on the next start, and changes to `on_exec` on the next command. A change to `git_worktree.mode` also applies only to new containers; with `isodev up --recreate`, a replaced worktree is restored first if the new mode isn't `replace`.
+Changes to `image`, `build`, `command`, `privileged`, `runtime`, `cap_add`, `devices`, `environment` and `volumes` apply only to new containers. Run `isodev up --recreate` to replace a workspace's container; its workspace files and private volumes stay, but the rest of its private filesystem is removed. Add `--renew-volumes` to empty the private volumes too. Changes to `on_start` apply on the next start, and changes to `on_exec` on the next command. A change to `git_worktree.mode` also applies only to new containers; with `isodev up --recreate`, a replaced worktree is restored first if the new mode isn't `replace`.

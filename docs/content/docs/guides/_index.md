@@ -64,7 +64,7 @@ RUN mise use --global ripgrep
 All guides start from the same Ubuntu image, so you can merge several into one configuration:
 
 - **`image/Dockerfile`:** append each guide's steps after the shared first lines, which install mise. Several `mise use --global` steps can become one, such as `RUN mise use --global claude-code gh`.
-- **`config.yaml`:** merge the fields. Add `volumes` and `forward_env_vars` entries to your lists, and `environment` entries to your map; `privileged: true` is needed if any guide sets it.
+- **`config.yaml`:** merge the fields. Add `volumes`, `cap_add`, `devices` and `forward_env_vars` entries to your lists, and `environment` entries to your map; `privileged: true` is needed if any guide sets it.
 - **Scripts:** copy each guide's `hooks/` scripts, and add an entry for each to the `scripts` list of `on_create` or `on_start`. Scripts run in the order they're listed.
 
 For every field, see the [configuration reference](../configuration).

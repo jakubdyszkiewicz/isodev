@@ -3,8 +3,12 @@
 image: isodev-tailscale:latest
 build:
   context: image
-# Tailscale needs to create a network device in the container.
-privileged: true
+# Tailscale creates its network device from /dev/net/tun and configures it,
+# which needs NET_ADMIN. No privileged container needed.
+cap_add:
+  - NET_ADMIN
+devices:
+  - /dev/net/tun
 volumes:
   - type: bind
     source: tailscale-auth-key
