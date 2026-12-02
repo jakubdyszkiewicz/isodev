@@ -76,10 +76,12 @@ Use a [fine-grained personal access token](https://github.com/settings/personal-
 ```sh
 claude setup-token                      # On the host; prints a subscription token
 isodev egress-proxy claude set-token
-isodev egress-proxy claude status
+isodev egress-proxy claude status       # Whether a token is stored
 ```
 
 The proxy adds the token to requests to `api.anthropic.com`. Claude Code only uses a subscription when it has an OAuth token, so the example sets `CLAUDE_CODE_OAUTH_TOKEN` to a placeholder.
+
+The token is only ever sent by Claude Code itself: the proxy adds it to Claude Code's own requests, and Isodev never calls the Claude API with it. That is why `claude status` only says whether a token is stored. To see whether it works, run `isodev exec claude`.
 
 ### Codex
 

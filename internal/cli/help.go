@@ -144,6 +144,7 @@ var (
 	egressClaudeLong = paragraphs(
 		"The proxy adds the token from `claude setup-token`, which uses your Claude subscription, to requests to `api.anthropic.com`, replacing any `Authorization` header and removing `X-Api-Key`.",
 		"Claude Code only sends subscription requests when it has an OAuth token, so set `CLAUDE_CODE_OAUTH_TOKEN` in the container to any placeholder value.",
+		"Isodev itself never calls the Claude API with the token. Only Claude Code's own requests carry it, so `status` reports whether a token is stored, not whether it is valid.",
 	)
 
 	egressCodexLong = paragraphs(

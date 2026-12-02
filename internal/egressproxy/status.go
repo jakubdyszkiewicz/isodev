@@ -13,9 +13,8 @@ import (
 // Base URLs of the APIs that the status commands check tokens against. Tests
 // replace them.
 var (
-	githubAPI    = "https://api.github.com"
-	anthropicAPI = "https://api.anthropic.com"
-	chatgptAPI   = "https://chatgpt.com/backend-api"
+	githubAPI  = "https://api.github.com"
+	chatgptAPI = "https://chatgpt.com/backend-api"
 )
 
 var statusClient = &http.Client{Timeout: 30 * time.Second}
@@ -95,22 +94,6 @@ func CheckGitHub(ctx context.Context, token string) (Status, error) {
 	}
 	if resp.StatusCode == http.StatusOK {
 		return Status{Valid: true, Detail: "accepted by GitHub; the token doesn't belong to a user", Expires: expires}, nil
-	}
-	return Status{Detail: refusal(resp, body)}, nil
-}
-
-// CheckClaude asks the Claude API whether it accepts the subscription token.
-func CheckClaude(ctx context.Context, token string) (Status, error) {
-	resp, body, err := statusRequest(ctx, anthropicAPI+"/v1/models?limit=1", map[string]string{
-		"Authorization":     "Bearer " + token,
-		"anthropic-version": "2023-06-01",
-		"anthropic-beta":    "oauth-2025-04-20",
-	})
-	if err != nil {
-		return Status{}, err
-	}
-	if resp.StatusCode == http.StatusOK {
-		return Status{Valid: true, Detail: "accepted by the Claude API"}, nil
 	}
 	return Status{Detail: refusal(resp, body)}, nil
 }

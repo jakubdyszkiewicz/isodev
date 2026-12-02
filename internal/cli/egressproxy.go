@@ -37,7 +37,8 @@ func newEgressProxyCommand() *cobra.Command {
 		newTokenCommand(tokenService{
 			use: "claude", title: "Claude", secret: "claude",
 			short: "The Claude subscription token from `claude setup-token`", long: egressClaudeLong,
-			check: egressproxy.CheckClaude,
+			// No check: the token is only ever sent by Claude Code itself,
+			// through the proxy. Isodev never calls the Claude API with it.
 		}),
 		newCodexCommand(), newCACommand(), newSSHCommand(), newOAuthCommand(), newCredentialHelperCommand(), newAuthCommand(),
 	)
@@ -191,7 +192,9 @@ func statusContext(cmd *cobra.Command) (context.Context, context.CancelFunc) {
 // tokenService is a service whose credential is a single token.
 type tokenService struct {
 	use, title, secret, short, long string
-	check                           func(ctx context.Context, token string) (egressproxy.Status, error)
+	// check asks the service about the token. Without it, status only says
+	// whether a token is stored.
+	check func(ctx context.Context, token string) (egressproxy.Status, error)
 }
 
 func newTokenCommand(svc tokenService) *cobra.Command {
@@ -220,8 +223,14 @@ func newTokenCommand(svc tokenService) *cobra.Command {
 	del := &cobra.Command{Use: "delete-token", Short: "Delete the stored " + what, Args: cobra.NoArgs, RunE: action(func(cmd *cobra.Command, args []string) error {
 		return deleteSecret(cmd, svc.secret, what)
 	}, nil)}
-	status := &cobra.Command{Use: "status", Short: "Check the stored " + what + " with " + svc.title, Args: cobra.NoArgs,
-		Long: "Send a request to " + svc.title + " with the stored token, directly and not through the proxy, and report whether it was accepted. The command fails if no token is stored or the token is refused.",
+	statusShort := "Check the stored " + what + " with " + svc.title
+	statusLong := "Send a request to " + svc.title + " with the stored token, directly and not through the proxy, and report whether it was accepted. The command fails if no token is stored or the token is refused."
+	if svc.check == nil {
+		statusShort = "Show whether a " + what + " is stored"
+		statusLong = "Report whether a " + what + " is stored, and fail if none is. The token isn't sent anywhere: Isodev never contacts " + svc.title + " with it, so this can't tell whether the token is still valid. To find out, run the client in a container."
+	}
+	status := &cobra.Command{Use: "status", Short: statusShort, Args: cobra.NoArgs,
+		Long: statusLong,
 		RunE: action(func(cmd *cobra.Command, args []string) error {
 			token, err := secrets.Open().Get(svc.secret)
 			if errors.Is(err, secrets.ErrNotFound) {
@@ -229,6 +238,12 @@ func newTokenCommand(svc tokenService) *cobra.Command {
 			}
 			if err != nil {
 				return err
+			}
+			if svc.check == nil {
+				store := secrets.Open()
+				return output(cmd, map[string]any{"stored": true}, func() {
+					printStatus(cmd.OutOrStdout(), what, "", "Stored in "+store.Location()+"; not checked with "+svc.title)
+				})
 			}
 			ctx, cancel := statusContext(cmd)
 			defer cancel()

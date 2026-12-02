@@ -356,3 +356,21 @@ func TestEgressProxyInstallPreview(t *testing.T) {
 		t.Errorf("the preview wrote files: %v", entries)
 	}
 }
+
+// The Claude token is never sent anywhere by isodev: status only reports
+// that it is stored.
+func TestEgressProxyClaudeStatusIsLocal(t *testing.T) {
+	testutil.Home(t)
+	if _, err := runCLI(t, "", "egress-proxy", "claude", "status"); err == nil {
+		t.Fatal("status succeeded without a token")
+	}
+	if _, err := runCLI(t, "sk-ant-oat01-test\n", "egress-proxy", "claude", "set-token"); err != nil {
+		t.Fatal(err)
+	}
+	// With no network access to rely on, this only passes if nothing is sent.
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1")
+	out, err := runCLI(t, "", "egress-proxy", "claude", "status")
+	if err != nil || !strings.Contains(out, "Stored") || !strings.Contains(out, "not checked") {
+		t.Fatalf("status: %q, %v", out, err)
+	}
+}

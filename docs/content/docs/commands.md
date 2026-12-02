@@ -467,11 +467,13 @@ The proxy adds the token from `claude setup-token`, which uses your Claude subsc
 
 Claude Code only sends subscription requests when it has an OAuth token, so set `CLAUDE_CODE_OAUTH_TOKEN` in the container to any placeholder value.
 
+Isodev itself never calls the Claude API with the token. Only Claude Code's own requests carry it, so `status` reports whether a token is stored, not whether it is valid.
+
 **Commands:**
 
 - [`set-token`](#isodev-egress-proxy-claude-set-token): Store the Claude token read from standard input
 - [`delete-token`](#isodev-egress-proxy-claude-delete-token): Delete the stored Claude token
-- [`status`](#isodev-egress-proxy-claude-status): Check the stored Claude token with Claude
+- [`status`](#isodev-egress-proxy-claude-status): Show whether a Claude token is stored
 
 ### `isodev egress-proxy claude set-token`
 
@@ -498,7 +500,7 @@ isodev egress-proxy claude delete-token
 
 ### `isodev egress-proxy claude status`
 
-Send a request to Claude with the stored token, directly and not through the proxy, and report whether it was accepted. The command fails if no token is stored or the token is refused.
+Report whether a Claude token is stored, and fail if none is. The token isn't sent anywhere: Isodev never contacts Claude with it, so this can't tell whether the token is still valid. To find out, run the client in a container.
 
 ```text
 isodev egress-proxy claude status
