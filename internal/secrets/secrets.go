@@ -31,12 +31,13 @@ type Store interface {
 // so that they never touch the user's keychain.
 var ForceFiles bool
 
-// Open returns the store for this system.
+// Open returns the store for this system. Its changes are serialized with
+// those of other isodev processes; see Update.
 func Open() Store {
 	if ForceFiles {
-		return Files{Dir: paths.SecretsDir()}
+		return locked{Files{Dir: paths.SecretsDir()}}
 	}
-	return platformStore()
+	return locked{platformStore()}
 }
 
 var validName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)

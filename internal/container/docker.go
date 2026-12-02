@@ -198,7 +198,7 @@ func egressProxyArgs(r Record, cfg config.Config) []string {
 	}
 	// Docker Desktop and OrbStack resolve the name already; Docker Engine on
 	// Linux needs the mapping.
-	return append(args, "--add-host", config.EgressProxyHost+":host-gateway")
+	return append(args, "--add-host", config.EgressProxyHost+":"+cfg.EgressProxy.HostGateway)
 }
 
 func hookArgs(r Record) []string {

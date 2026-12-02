@@ -205,7 +205,7 @@ volumes:
 
 The proxy only serves containers that Isodev created. `isodev up` gives each new container a token of its own, as the user name and password in its proxy URLs, and the proxy refuses every request without a valid one: proxied connections, and its own endpoints such as `/ssh/sign`. Other containers, other programs on the host and web pages in your browser get nothing from it. The proxy's log names the container behind each request.
 
-A token is derived from the container's name and a key that is stored with the other secrets, so there is nothing to manage. A container can't derive another container's token. To revoke all tokens, for example after a container's environment leaked:
+A token is derived from the container's name and a key that is stored with the other secrets, so there is nothing to manage. A container can't derive another container's token. To revoke all tokens, for example after a container's environment leaked, replace the key. Within seconds the proxy refuses the old tokens and closes the connections that were opened with them:
 
 ```sh
 isodev egress-proxy auth rotate
@@ -218,7 +218,7 @@ A container created before the proxy was enabled has no token; recreate it. If a
 
 The proxy creates its CA on first use. Its private key is stored with the other secrets, and the certificate is public: containers download it from the proxy, and `isodev egress-proxy ca export` prints it.
 
-The CA is limited by X.509 name constraints to the hosts of the built-in services and of your OAuth services. A client rejects a certificate from it for any other site, so even a leaked key can't be used to intercept other traffic. Because the limit is part of the certificate:
+The CA is limited by X.509 name constraints to the hosts of the built-in services and of your OAuth services, and to their subdomains: a name constraint for `github.com` also covers `anything.github.com`. A client rejects a certificate from it for any other site. So a leaked key could be used to intercept a container's traffic to those hosts and their subdomains, and nothing else. Because the limit is part of the certificate:
 
 - **After adding hosts to `egress_proxy.oauth`, run `isodev egress-proxy ca rotate`.** Until then, requests to the new hosts fail with a message that says so.
 - **After rotating, containers must trust the new certificate.** The `on_start` script does that, so restart them with `isodev stop` and `isodev up`, or recreate them.
@@ -235,7 +235,17 @@ egress_proxy:
   listen: 172.17.0.1:9870
 ```
 
-`ip -4 addr show docker0` shows the address. If a firewall filters traffic from containers to the host, allow the port. `isodev egress-proxy install` creates a systemd user unit; read its logs with `journalctl --user -u isodev-egress-proxy`.
+`ip -4 addr show docker0` shows the address. If a firewall filters traffic from containers to the host, allow the port.
+
+Isodev makes `host.docker.internal` resolve to the host with Docker's `host-gateway`. If `isodev up` fails with `could not parse extra host IP` or `invalid IP`, the Docker daemon knows no gateway address; give the bridge address yourself:
+
+```yaml
+egress_proxy:
+  enabled: true
+  listen: 172.17.0.1:9870
+  host_gateway: 172.17.0.1
+```
+ `isodev egress-proxy install` creates a systemd user unit; read its logs with `journalctl --user -u isodev-egress-proxy`.
 
 Linux has no Keychain, so the secrets are files in `~/.config/isodev/secrets/` with mode `0600`. Anything that runs as your user can read them. They still stay out of containers, as long as you don't mount that directory.
 

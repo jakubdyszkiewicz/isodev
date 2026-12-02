@@ -224,6 +224,7 @@ func TestLoadRejectsInvalidEgressProxy(t *testing.T) {
 	}
 	for name, tc := range map[string]struct{ config, want string }{
 		"listen name":      {"egress_proxy:\n  listen: localhost:9870\n", "listen"},
+		"host gateway":     {"egress_proxy:\n  host_gateway: docker0\n", "host_gateway"},
 		"listen no port":   {"egress_proxy:\n  listen: 127.0.0.1\n", "listen"},
 		"service name":     {strings.Replace(service(), "svc:", "My_Service:", 1), "invalid service name"},
 		"no hosts":         {service("hosts: []"), "at least one host"},

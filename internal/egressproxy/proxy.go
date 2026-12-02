@@ -58,6 +58,10 @@ type Server struct {
 	intercepted *connListener
 	inner       *http.Server
 
+	// live holds the open connections of containers, for revoke.
+	liveMu sync.Mutex
+	live   map[io.Closer]identity
+
 	approvals   approvals
 	helperMu    sync.Mutex
 	helperCache map[string]cachedOutput
@@ -108,6 +112,7 @@ func New(cfg config.EgressProxy, store secrets.Store) *Server {
 		},
 	}
 	go func() { _ = s.inner.Serve(s.intercepted) }()
+	go s.revoke(revokeInterval)
 	return s
 }
 
@@ -134,6 +139,10 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 	}
 	return nil
 }
+
+// revokeInterval is how often open connections are checked against the
+// current tokens. Tests shorten it.
+var revokeInterval = 2 * time.Second
 
 // publicOnly refuses connections to the host itself. Containers must not
 // reach services that listen on the host's loopback interface through the
@@ -188,7 +197,7 @@ func (s *Server) ca() (*CA, error) {
 	return s.caParsed, nil
 }
 
-func (s *Server) serveConnect(w http.ResponseWriter, r *http.Request, client string) {
+func (s *Server) serveConnect(w http.ResponseWriter, r *http.Request, client identity) {
 	host, port, err := net.SplitHostPort(r.Host)
 	if err != nil {
 		http.Error(w, "isodev egress proxy: invalid CONNECT target", http.StatusBadRequest)
@@ -206,7 +215,7 @@ func (s *Server) serveConnect(w http.ResponseWriter, r *http.Request, client str
 			return
 		}
 	}
-	s.tunnel(w, r, net.JoinHostPort(host, port))
+	s.tunnel(w, r, net.JoinHostPort(host, port), client)
 }
 
 type targetKey struct{}
@@ -216,13 +225,20 @@ type target struct {
 	host    string
 	service *service
 	// client is the container that opened the connection.
-	client string
+	client identity
 }
 
 // interceptedConn is the TLS connection to a container, with its target.
 type interceptedConn struct {
 	*tls.Conn
 	target target
+	// closed runs once when the connection closes.
+	closed func()
+}
+
+func (c *interceptedConn) Close() error {
+	c.closed()
+	return c.Conn.Close()
 }
 
 // intercept terminates the container's TLS connection and hands it to the
@@ -252,13 +268,15 @@ func (s *Server) intercept(w http.ResponseWriter, t target) {
 		// HTTP/1.1 only, which also carries WebSocket upgrades.
 		NextProtos: []string{"http/1.1"},
 	})
-	if !s.intercepted.deliver(&interceptedConn{Conn: tlsConn, target: t}) {
+	untrack := s.track(conn, t.client)
+	if !s.intercepted.deliver(&interceptedConn{Conn: tlsConn, target: t, closed: sync.OnceFunc(untrack)}) {
+		untrack()
 		_ = conn.Close()
 	}
 }
 
 // tunnel connects the client to addr and copies bytes both ways.
-func (s *Server) tunnel(w http.ResponseWriter, r *http.Request, addr string) {
+func (s *Server) tunnel(w http.ResponseWriter, r *http.Request, addr string, id identity) {
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	upstream, err := s.dial(ctx, "tcp", addr)
 	cancel()
@@ -273,6 +291,7 @@ func (s *Server) tunnel(w http.ResponseWriter, r *http.Request, addr string) {
 		return
 	}
 	defer client.Close()
+	defer s.track(client, id)()
 	done := make(chan struct{})
 	go func() {
 		_, _ = io.Copy(upstream, client)
@@ -388,8 +407,15 @@ func (s *Server) serveIntercepted(w http.ResponseWriter, r *http.Request) {
 	t := r.Context().Value(targetKey{}).(target)
 	sw := &statusWriter{ResponseWriter: w}
 	defer func() {
-		s.logf("%s: %s %s%s %d from %s", t.service.name, r.Method, t.host, r.URL.Path, sw.status, t.client)
+		s.logf("%s: %s %s%s %d from %s", t.service.name, r.Method, t.host, r.URL.Path, sw.status, t.client.name)
 	}()
+	// The token was checked when the connection opened; it may have been
+	// revoked since.
+	if !s.valid(t.client) {
+		sw.Header().Set("Connection", "close")
+		http.Error(sw, "isodev egress proxy: this container's token was revoked; recreate the container with `isodev up --recreate`", http.StatusProxyAuthRequired)
+		return
+	}
 	if t.service.answer != nil && t.service.answer(sw, r, t.host) {
 		return
 	}
@@ -431,7 +457,7 @@ func (s *Server) serveControl(w http.ResponseWriter, r *http.Request) {
 	}
 	route := r.Method + " " + r.URL.Path
 	if name, ok := strings.CutPrefix(route, "POST /credential-helpers/"); ok {
-		s.serveHelper(w, r, client, name)
+		s.serveHelper(w, r, client.name, name)
 		return
 	}
 	switch route {
@@ -468,7 +494,7 @@ func (s *Server) serveControl(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, "ssh", err)
 			return
 		}
-		s.logf("ssh: signed %d bytes in the git namespace for %s", len(message), client)
+		s.logf("ssh: signed %d bytes in the git namespace for %s", len(message), client.name)
 		_, _ = w.Write(signature)
 	case "GET /codex/auth.json":
 		auth, err := s.codexAuth(r.Context())

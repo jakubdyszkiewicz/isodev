@@ -146,7 +146,11 @@ func (s *Server) oauthToken(ctx context.Context, name string, svc config.OAuthSe
 	}
 	defer s.refreshes.lock(oauthSecret(name))()
 	// Another request, or a login, may have replaced the token meanwhile.
-	if tok, err = load(s.vault.fresh); err != nil {
+	stored, _, err := s.vault.fresh(oauthSecret(name))
+	if err != nil {
+		return "", err
+	}
+	if tok, err = load(s.vault.get); err != nil {
 		return "", err
 	}
 	if !tok.Expired() {
@@ -167,8 +171,21 @@ func (s *Server) oauthToken(ctx context.Context, name string, svc config.OAuthSe
 	if err != nil {
 		return "", err
 	}
-	if err := s.vault.set(oauthSecret(name), data); err != nil {
+	// The refresh took a while. If the user logged out or in again meanwhile,
+	// that stands: the refreshed token is dropped.
+	replaced, err := s.vault.replace(oauthSecret(name), stored, data)
+	if err != nil {
 		return "", err
+	}
+	if !replaced {
+		s.logf("oauth.%s: the login changed during a refresh; the refreshed token was dropped", name)
+		if tok, err = load(s.vault.get); err != nil {
+			return "", err
+		}
+		if tok.Expired() {
+			return "", credentialError{"the login to " + name + " changed during a refresh; try again"}
+		}
+		return tok.AccessToken, nil
 	}
 	s.logf("oauth.%s: refreshed the access token", name)
 	return fresh.AccessToken, nil
@@ -213,7 +230,11 @@ func (s *Server) codexAuth(ctx context.Context) (CodexAuth, error) {
 		return auth, err
 	}
 	defer s.refreshes.lock(secretCodex)()
-	if auth, err = load(s.vault.fresh); err != nil || !expiring(auth) {
+	stored, _, err := s.vault.fresh(secretCodex)
+	if err != nil {
+		return CodexAuth{}, err
+	}
+	if auth, err = load(s.vault.get); err != nil || !expiring(auth) {
 		return auth, err
 	}
 	fresh, err := refreshCodex(ctx, s.client, auth)
@@ -228,8 +249,20 @@ func (s *Server) codexAuth(ctx context.Context) (CodexAuth, error) {
 	if err != nil {
 		return CodexAuth{}, err
 	}
-	if err := s.vault.set(secretCodex, data); err != nil {
+	// As for OAuth logins: a login deleted or replaced during the refresh stands.
+	replaced, err := s.vault.replace(secretCodex, stored, data)
+	if err != nil {
 		return CodexAuth{}, err
+	}
+	if !replaced {
+		s.logf("codex: the login changed during a refresh; the refreshed login was dropped")
+		if auth, err = load(s.vault.get); err != nil {
+			return CodexAuth{}, err
+		}
+		if expiring(auth) {
+			return CodexAuth{}, credentialError{"the Codex login changed during a refresh; try again"}
+		}
+		return auth, nil
 	}
 	s.logf("codex: refreshed the login")
 	return fresh, nil

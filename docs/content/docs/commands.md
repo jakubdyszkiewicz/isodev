@@ -567,7 +567,7 @@ isodev egress-proxy codex status
 
 To add credentials, the proxy decrypts HTTPS requests to the hosts it has credentials for, and presents certificates signed by its own certificate authority (CA). Containers must trust the CA certificate.
 
-The CA is limited by name constraints to the hosts of the built-in services and of `egress_proxy.oauth`, so it can't sign certificates for any other site, even if its key leaks. The private key is stored with the other secrets and never written anywhere else.
+The CA is limited by name constraints to the hosts of the built-in services and of `egress_proxy.oauth`, and their subdomains, so it can't sign certificates for any other site, even if its key leaks. The private key is stored with the other secrets and never written anywhere else.
 
 **Commands:**
 
@@ -717,7 +717,7 @@ A token is derived from the container's name and a key that is stored with the o
 
 ### `isodev egress-proxy auth rotate`
 
-Replace the key that container tokens are derived from. The tokens of all existing containers stop working within seconds, for example after a container's environment leaked. Recreate the containers to give them new tokens.
+Replace the key that container tokens are derived from. Within seconds, a running proxy refuses the tokens of all existing containers and closes the connections they have open. Use it after a container's environment leaked, for example. Recreate the containers to give them new tokens.
 
 ```text
 isodev egress-proxy auth rotate

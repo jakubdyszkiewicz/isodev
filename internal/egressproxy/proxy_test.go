@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/jakubdyszkiewicz/isodev/internal/config"
 	"github.com/jakubdyszkiewicz/isodev/internal/secrets"
+	"github.com/jakubdyszkiewicz/isodev/internal/testutil"
 )
 
 // upstreamRequest is what the fake upstream saw.
@@ -48,6 +50,7 @@ type harness struct {
 
 func newHarness(t *testing.T, cfg config.EgressProxy) *harness {
 	t.Helper()
+	testutil.Home(t) // The secrets lock lives in the state directory.
 	h := &harness{t: t, store: secrets.Files{Dir: filepath.Join(t.TempDir(), "secrets")}}
 	cfg.Listen = config.DefaultEgressProxyListen
 	h.upstream = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -828,5 +831,135 @@ func TestCredentialHelperPromptsOnce(t *testing.T) {
 	}
 	if prompts != 1 {
 		t.Errorf("%d dialogs for concurrent requests, want 1", prompts)
+	}
+}
+
+// Connections that were open when the key was rotated stop working: the next
+// request on an intercepted connection is refused, and tunnels are closed.
+func TestRotationClosesOpenConnections(t *testing.T) {
+	old := revokeInterval
+	revokeInterval = 20 * time.Millisecond
+	defer func() { revokeInterval = old }()
+	h := newHarness(t, config.EgressProxy{})
+	h.set(secretGitHub, "ghp_real")
+
+	// An intercepted connection, kept alive by the client.
+	if resp, _, seen := h.do(h.client, http.MethodGet, "https://api.github.com/user", nil); resp.StatusCode != http.StatusOK || seen == nil {
+		t.Fatal(resp.Status)
+	}
+	// A tunnel.
+	tunnel, err := net.Dial("tcp", h.proxy.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tunnel.Close()
+	auth := base64.StdEncoding.EncodeToString([]byte("isodev-test:" + h.token))
+	fmt.Fprintf(tunnel, "CONNECT example.org:443 HTTP/1.1\r\nHost: example.org:443\r\nProxy-Authorization: Basic %s\r\n\r\n", auth)
+	reply := make([]byte, len("HTTP/1.1 200"))
+	if _, err := io.ReadFull(tunnel, reply); err != nil || string(reply) != "HTTP/1.1 200" {
+		t.Fatalf("CONNECT: %q, %v", reply, err)
+	}
+
+	if err := RotateAuthKey(h.store); err != nil {
+		t.Fatal(err)
+	}
+	// The same client connection is reused, or was closed; either way no
+	// request gets a credential any more.
+	h.mu.Lock()
+	h.seen = nil
+	h.mu.Unlock()
+	resp, err := h.client.Get("https://api.github.com/user")
+	if err == nil {
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusProxyAuthRequired {
+			t.Errorf("request on an old connection: %s", resp.Status)
+		}
+	}
+	h.mu.Lock()
+	reached := len(h.seen)
+	h.mu.Unlock()
+	if reached != 0 {
+		t.Error("a request with a revoked token reached the upstream")
+	}
+	_ = tunnel.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := io.Copy(io.Discard, tunnel); err != nil {
+		t.Errorf("the tunnel was not closed after the rotation: %v", err)
+	}
+}
+
+// Containers created at the same moment, before there is a key, all get
+// tokens of the one key that ends up stored.
+func TestConcurrentFirstTokensShareOneKey(t *testing.T) {
+	testutil.Home(t)
+	store := secrets.Files{Dir: filepath.Join(t.TempDir(), "secrets")}
+	tokens := make([]string, 16)
+	var wg sync.WaitGroup
+	for i := range tokens {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			tok, err := ContainerToken(store, fmt.Sprintf("isodev-%d", i))
+			if err != nil {
+				t.Error(err)
+			}
+			tokens[i] = tok
+		}()
+	}
+	wg.Wait()
+	key, err := store.Get(secretAuthKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, tok := range tokens {
+		if tok != token(key, fmt.Sprintf("isodev-%d", i)) {
+			t.Fatalf("token %d was derived from a key that was overwritten", i)
+		}
+	}
+}
+
+// A logout, or a new login, while the proxy is refreshing the token is not
+// undone by the refresh.
+func TestRefreshDoesNotUndoLogoutOrLogin(t *testing.T) {
+	var h *harness
+	duringRefresh := func() {}
+	var issuer *httptest.Server
+	issuer = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/token" {
+			_ = json.NewEncoder(w).Encode(map[string]string{"authorization_endpoint": issuer.URL + "/authorize", "token_endpoint": issuer.URL + "/token"})
+			return
+		}
+		duringRefresh()
+		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "refreshed", "expires_in": 3600})
+	}))
+	defer issuer.Close()
+	svc := config.OAuthService{Hosts: []string{"gateway.example.com"}, Issuer: issuer.URL, ClientID: "c", RedirectURL: "http://localhost:1/cb",
+		Inject: config.Inject{Header: "Authorization", Format: "Bearer {token}"}}
+	h = newHarness(t, config.EgressProxy{OAuth: map[string]config.OAuthService{"gateway": svc}})
+	expired := func() string {
+		data, _ := json.Marshal(Token{AccessToken: "old", RefreshToken: "r", Expiry: time.Now().Add(-time.Minute)})
+		return string(data)
+	}
+
+	h.set(oauthSecret("gateway"), expired())
+	duringRefresh = func() { _ = h.store.Delete(oauthSecret("gateway")) }
+	resp, _, seen := h.do(h.client, http.MethodGet, "https://gateway.example.com/", nil)
+	if resp.StatusCode != http.StatusBadGateway || seen != nil {
+		t.Errorf("request after a logout during the refresh: %d, forwarded: %v", resp.StatusCode, seen != nil)
+	}
+	if _, err := h.store.Get(oauthSecret("gateway")); !errors.Is(err, secrets.ErrNotFound) {
+		t.Errorf("the refresh stored a token after the logout: %v", err)
+	}
+
+	h.set(oauthSecret("gateway"), expired())
+	duringRefresh = func() {
+		data, _ := json.Marshal(Token{AccessToken: "new-login", Expiry: time.Now().Add(time.Hour)})
+		_ = h.store.Set(oauthSecret("gateway"), data)
+	}
+	_, _, seen = h.do(h.client, http.MethodGet, "https://gateway.example.com/", nil)
+	if seen == nil || seen.Header.Get("Authorization") != "Bearer new-login" {
+		t.Errorf("request after a login during the refresh: %+v", seen)
+	}
+	if tok, err := LoadToken(h.store, "gateway"); err != nil || tok.AccessToken != "new-login" {
+		t.Errorf("the refresh overwrote the new login: %+v, %v", tok, err)
 	}
 }

@@ -175,11 +175,18 @@ func RotateCA(store secrets.Store, cfg config.EgressProxy) (*CA, error) {
 
 // EnsureCA returns the stored CA, creating it first if there is none.
 func EnsureCA(store secrets.Store, cfg config.EgressProxy) (*CA, error) {
-	ca, err := LoadCA(store)
-	if errors.Is(err, secrets.ErrNotFound) {
-		return RotateCA(store, cfg)
+	// One step, so that two commands that start together agree on the CA.
+	data, err := secrets.Update(store, secretCA, func(_ []byte, found bool) ([]byte, bool, error) {
+		if found {
+			return nil, false, nil
+		}
+		data, err := newCA(Hosts(cfg))
+		return data, true, err
+	})
+	if err != nil {
+		return nil, err
 	}
-	return ca, err
+	return parseCA(data)
 }
 
 // Covers reports whether the CA's name constraints permit host.

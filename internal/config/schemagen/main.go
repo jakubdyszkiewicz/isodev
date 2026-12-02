@@ -66,6 +66,7 @@ func reflectSchema() (*jsonschema.Schema, error) {
 	setDefault(definition(s, s.Properties.Value("build")), "dockerfile", config.DefaultDockerfile)
 	egress := definition(s, s.Properties.Value("egress_proxy"))
 	setDefault(egress, "listen", config.DefaultEgressProxyListen)
+	setDefault(egress, "host_gateway", config.DefaultEgressProxyHostGateway)
 	inject := definition(s, definition(s, egress.Properties.Value("oauth").AdditionalProperties).Properties.Value("inject"))
 	setDefault(inject, "header", config.DefaultInjectHeader)
 	setDefault(inject, "format", config.DefaultInjectFormat)

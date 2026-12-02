@@ -1,6 +1,7 @@
 package egressproxy
 
 import (
+	"bytes"
 	"errors"
 	"sync"
 	"time"
@@ -55,12 +56,20 @@ func (v *vault) fresh(name string) ([]byte, bool, error) {
 	return v.get(name)
 }
 
-func (v *vault) set(name string, value []byte) error {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	if err := v.store.Set(name, value); err != nil {
-		return err
+// replace stores next only if the secret is still old, and reports whether
+// it did. A secret that another isodev process replaced or deleted meanwhile,
+// such as a login the user just removed, is left as that process made it.
+func (v *vault) replace(name string, old, next []byte) (bool, error) {
+	replaced := false
+	current, err := secrets.Update(v.store, name, func(current []byte, found bool) ([]byte, bool, error) {
+		replaced = found && bytes.Equal(current, old)
+		return next, replaced, nil
+	})
+	if err != nil && !errors.Is(err, secrets.ErrNotFound) {
+		return false, err
 	}
-	v.entries[name] = vaultEntry{value: value, found: true, read: time.Now()}
-	return nil
+	v.mu.Lock()
+	v.entries[name] = vaultEntry{value: current, found: err == nil, read: time.Now()}
+	v.mu.Unlock()
+	return replaced, nil
 }

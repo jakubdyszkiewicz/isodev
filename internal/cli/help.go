@@ -163,7 +163,7 @@ var (
 
 	egressCALong = paragraphs(
 		"To add credentials, the proxy decrypts HTTPS requests to the hosts it has credentials for, and presents certificates signed by its own certificate authority (CA). Containers must trust the CA certificate.",
-		"The CA is limited by name constraints to the hosts of the built-in services and of `egress_proxy.oauth`, so it can't sign certificates for any other site, even if its key leaks. The private key is stored with the other secrets and never written anywhere else.",
+		"The CA is limited by name constraints to the hosts of the built-in services and of `egress_proxy.oauth`, and their subdomains, so it can't sign certificates for any other site, even if its key leaks. The private key is stored with the other secrets and never written anywhere else.",
 	)
 
 	egressCARotateLong = paragraphs(
@@ -186,7 +186,7 @@ var (
 		"A token is derived from the container's name and a key that is stored with the other secrets, so there is nothing to manage per container. Tokens can be read by anything that can inspect the container, such as programs on the host with access to Docker.",
 	)
 
-	egressAuthRotateLong = "Replace the key that container tokens are derived from. The tokens of all existing containers stop working within seconds, for example after a container's environment leaked. Recreate the containers to give them new tokens."
+	egressAuthRotateLong = "Replace the key that container tokens are derived from. Within seconds, a running proxy refuses the tokens of all existing containers and closes the connections they have open. Use it after a container's environment leaked, for example. Recreate the containers to give them new tokens."
 
 	egressSSHLong = paragraphs(
 		"The proxy signs Git commits and tags with an SSH key that containers never see. It only makes signatures in the `git` namespace of the SSH signature format, which can't be used to log in to a server or to push.",

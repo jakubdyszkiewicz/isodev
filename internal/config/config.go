@@ -67,6 +67,9 @@ type Config struct {
 // egress_proxy.listen is not set.
 const DefaultEgressProxyListen = "127.0.0.1:9870"
 
+// DefaultEgressProxyHostGateway makes Docker choose the host's address.
+const DefaultEgressProxyHostGateway = "host-gateway"
+
 // EgressProxyHost is the name containers reach the host's egress proxy by.
 const EgressProxyHost = "host.docker.internal"
 
@@ -92,6 +95,8 @@ type EgressProxy struct {
 	Enabled bool `yaml:"enabled" json:"enabled"`
 	// Address the proxy listens on. Containers connect to its port on `host.docker.internal`. With Docker Desktop and OrbStack on macOS that reaches `127.0.0.1` on the host. With Docker Engine on Linux, listen on the Docker bridge address instead, usually `172.17.0.1:9870`. The proxy only serves containers that Isodev created, which authenticate with a token; still, don't listen on an address that other machines reach.
 	Listen string `yaml:"listen" json:"listen"`
+	// What `host.docker.internal` resolves to in containers, passed to `docker run --add-host`: `host-gateway`, which Docker replaces with the host's address, or an IP address. Set the Docker bridge address, usually `172.17.0.1`, if Docker rejects `host-gateway` with `invalid IP`, which happens when the daemon knows no gateway address.
+	HostGateway string `yaml:"host_gateway" json:"host_gateway"`
 	// OAuth services, by name. For each, `isodev egress-proxy oauth login NAME` signs you in with the authorization code flow and PKCE, and the proxy adds the access token to requests to the service's hosts, refreshing it when it expires. Names use lowercase letters, digits and `-`.
 	OAuth map[string]OAuthService `yaml:"oauth" json:"oauth"`
 	// Credential helpers, by name: host commands whose output a container can ask the proxy for, for a credential that must be in the container itself because the proxy can't add it to requests. Unlike the proxy's other credentials, a released one can be read and copied by everything in the container, so make the command print something short-lived and narrow. Names use lowercase letters, digits and `-`.
@@ -138,7 +143,7 @@ func (e EgressProxy) containerURL(user *url.Userinfo) string {
 
 // OAuthService is a service whose requests get an OAuth access token.
 type OAuthService struct {
-	// Hosts whose HTTPS requests get the token, such as `ai-gateway.example.com`. Each host belongs to one service. After changing hosts, replace the CA with `isodev egress-proxy ca rotate`, because the CA is limited to the proxied hosts.
+	// Hosts whose HTTPS requests get the token, such as `ai-gateway.example.com`. Each host belongs to one service. After changing hosts, replace the CA with `isodev egress-proxy ca rotate`, because the CA is limited to the proxied hosts and their subdomains.
 	Hosts []string `yaml:"hosts" json:"hosts" jsonschema:"required"`
 	// Issuer URL. Its endpoints are discovered from `/.well-known/openid-configuration`, or `/.well-known/oauth-authorization-server`.
 	Issuer string `yaml:"issuer" json:"issuer" jsonschema:"required"`
@@ -380,6 +385,12 @@ func (e *EgressProxy) validate() error {
 	}
 	if n, err := net.LookupPort("tcp", port); err != nil || n == 0 {
 		return fmt.Errorf("listen: invalid port %q", port)
+	}
+	if e.HostGateway == "" {
+		e.HostGateway = DefaultEgressProxyHostGateway
+	}
+	if e.HostGateway != DefaultEgressProxyHostGateway && net.ParseIP(e.HostGateway) == nil {
+		return fmt.Errorf("host_gateway: %q must be %s or an IP address", e.HostGateway, DefaultEgressProxyHostGateway)
 	}
 	owner := map[string]string{}
 	for service, hosts := range EgressProxyServiceHosts() {

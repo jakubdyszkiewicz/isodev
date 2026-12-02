@@ -226,6 +226,12 @@ string · default `127.0.0.1:9870`
 
 Address the proxy listens on. Containers connect to its port on `host.docker.internal`. With Docker Desktop and OrbStack on macOS that reaches `127.0.0.1` on the host. With Docker Engine on Linux, listen on the Docker bridge address instead, usually `172.17.0.1:9870`. The proxy only serves containers that Isodev created, which authenticate with a token; still, don't listen on an address that other machines reach.
 
+### `egress_proxy.host_gateway`
+
+string · default `host-gateway`
+
+What `host.docker.internal` resolves to in containers, passed to `docker run --add-host`: `host-gateway`, which Docker replaces with the host's address, or an IP address. Set the Docker bridge address, usually `172.17.0.1`, if Docker rejects `host-gateway` with `invalid IP`, which happens when the daemon knows no gateway address.
+
 ### `egress_proxy.oauth`
 
 map of objects
@@ -236,7 +242,7 @@ OAuth services, by name. For each, `isodev egress-proxy oauth login NAME` signs 
 
 list of strings · required
 
-Hosts whose HTTPS requests get the token, such as `ai-gateway.example.com`. Each host belongs to one service. After changing hosts, replace the CA with `isodev egress-proxy ca rotate`, because the CA is limited to the proxied hosts.
+Hosts whose HTTPS requests get the token, such as `ai-gateway.example.com`. Each host belongs to one service. After changing hosts, replace the CA with `isodev egress-proxy ca rotate`, because the CA is limited to the proxied hosts and their subdomains.
 
 ### `egress_proxy.oauth.NAME.issuer`
 
