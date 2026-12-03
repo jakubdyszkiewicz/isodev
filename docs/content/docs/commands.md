@@ -247,7 +247,7 @@ isodev integration paseo teardown
 
 Run an agent for an Isodev provider. Paseo runs this command; you don't run it yourself.
 
-The command runs in the container of the workspace in `PASEO_AGENT_CWD`, waiting for the setup hook to finish if needed. Without `PASEO_AGENT_CWD`, Paseo is probing the provider, and a separate probe container is used. `PASEO_AGENT_ID` and `PASEO_AGENT_CWD` are forwarded along with `lifecycle.on_exec.forward_env_vars`.
+The command runs in the container of the workspace in `PASEO_AGENT_CWD`, waiting for the setup hook to finish if needed. If `PASEO_AGENT_CWD` does not exist, the command fails. Without `PASEO_AGENT_CWD`, Paseo is probing the provider, and a separate probe container is used; it mounts only the probe workspace, so the `cwd` of ACP session requests is replaced with that workspace. `PASEO_AGENT_ID` and `PASEO_AGENT_CWD` are forwarded along with `lifecycle.on_exec.forward_env_vars`.
 
 ```text
 isodev integration paseo exec COMMAND [ARG...]

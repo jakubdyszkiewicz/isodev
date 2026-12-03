@@ -63,6 +63,9 @@ func agentContainer() (container.Record, error) {
 		})
 		return r, err
 	}
+	if _, err := os.Stat(cwd); err != nil {
+		return container.Record{}, fmt.Errorf("workspace of the Paseo agent: %w", err)
+	}
 	deadline := time.Now().Add(setupTimeout)
 	waiting := false
 	for {
@@ -97,6 +100,9 @@ func Exec(args []string) error {
 	if err != nil {
 		return err
 	}
+	if r.Probe && r.WorkspaceFolder != "" {
+		return container.LaunchIO(r.Container, args, true, probeInput(os.Stdin, r.WorkspaceFolder), os.Stdout)
+	}
 	return container.Launch(r.Container, args, true)
 }
 
@@ -105,6 +111,7 @@ func PreviewExec(w io.Writer, args []string) error {
 	cwd := os.Getenv("PASEO_AGENT_CWD")
 	if cwd == "" {
 		fmt.Fprintln(w, "# Provision the probe container if needed")
+		fmt.Fprintln(w, "# Point the cwd of ACP session requests at the probe workspace")
 		return container.PreviewLaunch(w, "<probe-container-id>", args, true)
 	}
 	cwd, err := fsutil.Real(cwd)

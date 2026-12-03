@@ -48,6 +48,6 @@ The container image must include the agent and its credentials; follow the guide
 
 ## How agents find their container
 
-Providers select the container from `PASEO_AGENT_CWD`, waiting for the setup hook to finish if needed. When no workspace is selected, Paseo probes the provider in a separate probe container whose state is in `~/.local/state/isodev/probe.json`. To recreate the probe container, run `isodev down --workspace PATH` with the `cwd` from that file.
+Providers select the container from `PASEO_AGENT_CWD`, waiting for the setup hook to finish if needed. When no workspace is selected, Paseo probes the provider in a separate probe container whose state is in `~/.local/state/isodev/probe.json`. The probe container mounts only its own workspace, so Isodev replaces the `cwd` of ACP session requests with that workspace. To recreate the probe container, run `isodev down --workspace PATH` with the `cwd` from that file.
 
 In a Paseo workspace terminal, `isodev int paseo enter` opens a shell in that workspace's container.
