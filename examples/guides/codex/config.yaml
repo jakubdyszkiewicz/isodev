@@ -1,5 +1,5 @@
 # yaml-language-server: $schema=https://isodev.dyszkiewicz.me/config.schema.json
-# Codex with your host login and sessions.
+# Codex with your host login, configuration and sessions.
 image: isodev-codex:latest
 build:
   context: image
@@ -8,7 +8,3 @@ volumes:
   - type: bind
     source: ~/.codex
     target: /root/.codex
-lifecycle:
-  on_exec:
-    # Alternative credentials, passed to commands when set on the host.
-    forward_env_vars: [OPENAI_API_KEY]

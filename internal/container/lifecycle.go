@@ -171,6 +171,9 @@ func create(r Record, args []string, cfg config.Config, path string) (Record, er
 		return fail(err)
 	}
 	r.ContainerID = i.ID
+	if err = trustEgressCA(r, cfg); err != nil {
+		return fail(err)
+	}
 	if err = runHooks(r, "on_start", cfg.Lifecycle.OnStart.Scripts); err != nil {
 		return fail(err)
 	}
@@ -346,7 +349,11 @@ func startStopped(r Record) error {
 	if _, err := shell.Run("docker", "start", r.Container); err != nil {
 		return err
 	}
-	if err := runHooks(r, "on_start", cfg.Lifecycle.OnStart.Scripts); err != nil {
+	err = trustEgressCA(r, cfg)
+	if err == nil {
+		err = runHooks(r, "on_start", cfg.Lifecycle.OnStart.Scripts)
+	}
+	if err != nil {
 		if _, stopErr := shell.Run("docker", "stop", r.Container); stopErr != nil {
 			return fmt.Errorf("%w; also failed to stop container: %v", err, stopErr)
 		}

@@ -22,10 +22,10 @@ func newIntegrationCommand() *cobra.Command {
 }
 
 func newWorktreeCommand() *cobra.Command {
-	replace := &cobra.Command{
-		Use: "replace", Short: "Replace a worktree's link with an independent repository", Args: cobra.NoArgs,
-		Long:    replaceLong,
-		Example: "  isodev int git-worktree replace --worktree-path /path/to/worktree",
+	inline := &cobra.Command{
+		Use: "inline", Short: "Replace a worktree's link with an independent repository inline", Args: cobra.NoArgs,
+		Long:    inlineLong,
+		Example: "  isodev int git-worktree inline --worktree-path /path/to/worktree",
 		RunE: action(func(cmd *cobra.Command, args []string) error {
 			path, source, err := replaceFlags(cmd)
 			if err != nil {
@@ -35,7 +35,7 @@ func newWorktreeCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return output(cmd, result, func() { printReplaced(cmd, path, result) })
+			return output(cmd, result, func() { printInlined(cmd, path, result) })
 		}, func(cmd *cobra.Command, args []string) error {
 			path, source, err := replaceFlags(cmd)
 			if err != nil {
@@ -45,8 +45,8 @@ func newWorktreeCommand() *cobra.Command {
 			return nil
 		}),
 	}
-	replace.Flags().String("worktree-path", "", "path to the worktree (required)")
-	replace.Flags().String("source-path", "", "main checkout the worktree belongs to (default: found from the worktree)")
+	inline.Flags().String("worktree-path", "", "path to the worktree (required)")
+	inline.Flags().String("source-path", "", "main checkout the worktree belongs to (default: found from the worktree)")
 
 	restore := &cobra.Command{
 		Use: "restore", Short: "Restore a replaced worktree's link", Args: cobra.NoArgs,
@@ -74,7 +74,7 @@ func newWorktreeCommand() *cobra.Command {
 	restore.Flags().String("worktree-path", "", "path to the worktree (required)")
 
 	cmd := &cobra.Command{Use: "git-worktree", Short: "Replace a worktree's link with an independent repository, and restore it", Long: gitWorktreeLong}
-	cmd.AddCommand(replace, restore)
+	cmd.AddCommand(inline, restore)
 	return cmd
 }
 
@@ -94,10 +94,10 @@ func warn(cmd *cobra.Command, format string, args ...any) {
 	fmt.Fprintf(cmd.ErrOrStderr(), "WARNING: "+format+"\n", args...)
 }
 
-// printReplaced reports a replaced worktree link.
-func printReplaced(cmd *cobra.Command, path string, result map[string]any) {
+// printInlined reports a worktree whose link was replaced with an inline repository.
+func printInlined(cmd *cobra.Command, path string, result map[string]any) {
 	w := cmd.OutOrStdout()
-	printStatus(w, "Worktree", path, "Replaced")
+	printStatus(w, "Worktree", path, "Inlined")
 	if remote, ok := result["remote"].(string); ok && remote != "" {
 		fmt.Fprintf(w, "Fetch its commits in the main checkout with: git fetch %s\n", remote)
 	}
@@ -124,7 +124,7 @@ func printUp(cmd *cobra.Command, res workspace.Result) {
 		printRestored(cmd, res.Container.Cwd, res.Restored)
 	}
 	if res.Worktree != nil {
-		printReplaced(cmd, res.Container.Cwd, res.Worktree)
+		printInlined(cmd, res.Container.Cwd, res.Worktree)
 	}
 	printStatus(cmd.OutOrStdout(), "Container", res.Container.Container, res.Action)
 }
@@ -145,7 +145,7 @@ func printDown(cmd *cobra.Command, path string, result map[string]any) {
 }
 
 func replaceFlags(cmd *cobra.Command) (string, string, error) {
-	path, err := stringFlag(cmd, "worktree-path", "replace requires --worktree-path")
+	path, err := stringFlag(cmd, "worktree-path", "inline requires --worktree-path")
 	if err != nil {
 		return "", "", err
 	}

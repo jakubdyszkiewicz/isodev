@@ -4,7 +4,7 @@ image: isodev-git-config:latest
 build:
   context: image
 volumes:
-  # Your Git settings, included by hooks/git.sh.
+  # Your Git settings, included by hooks/include-host-gitconfig.sh.
   - type: bind
     source: ~/.gitconfig
     target: /run/secrets/host-gitconfig
@@ -18,4 +18,4 @@ volumes:
 lifecycle:
   on_create:
     scripts:
-      - file: hooks/git.sh
+      - file: hooks/include-host-gitconfig.sh

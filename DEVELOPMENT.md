@@ -24,7 +24,7 @@ ISODEV_KEYCHAIN_TEST=1 go test ./internal/secrets/ # Store and delete a test ite
 | `internal/cli` | Cobra commands; each command pairs its action with a `--dry-run` preview. `help.go` holds the help texts |
 | `internal/config` | Loading and validating `config.yaml` |
 | `internal/container` | Creating, starting, running commands in and removing workspace containers |
-| `internal/workspace` | `up` and `down` for the CLI and integrations: `git_worktree.mode` plus the container |
+| `internal/workspace` | `up` and `down` for the CLI and integrations: `git_worktree.common_dir` plus the container |
 | `internal/integration/gitworktree` | Detecting linked worktrees, and replacing and restoring their links |
 | `internal/integration/paseo`, `…/zed` | Paseo hooks and providers; Zed tasks, settings and the ACP bridge |
 | `internal/egressproxy` | The egress proxy: its CA, intercepting and tunnelling connections, credential injection, OAuth logins, SSH signatures, and the launchd or systemd service |

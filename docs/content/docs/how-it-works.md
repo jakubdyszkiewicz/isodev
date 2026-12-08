@@ -21,7 +21,7 @@ Isodev keeps its records in `~/.local/state/isodev`:
 | --- | --- |
 | `workspaces/` | One record per workspace container |
 | `probe.json`, `probe/` | The Paseo probe container's record and workspace |
-| `worktrees/` | How to restore each worktree that `git_worktree.mode: replace` replaced |
+| `worktrees/` | How to restore each worktree that `git_worktree.common_dir: inline` replaced |
 | `locks/` | Locks that serialize setup and teardown of a workspace |
 
 Private volumes, `volumes` entries of `type: volume` without a `source`, are Docker volumes named `isodev-<hash>-<target>`, such as `isodev-<hash>-var-lib-docker`, with the same labels as the container. `isodev up --recreate` reuses them, and `isodev down` removes every volume labelled with the workspace.

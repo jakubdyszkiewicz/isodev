@@ -33,7 +33,7 @@ lifecycle:
   on_exec:
     forward_env_vars: [TOKEN]
 git_worktree:
-  mode: replace
+  common_dir: inline
 `)
 	if err := os.WriteFile(filepath.Join(paths.Home, "credentials"), []byte("private"), 0600); err != nil {
 		t.Fatal(err)
@@ -48,8 +48,8 @@ git_worktree:
 		t.Fatal(err)
 	}
 	want := []Mount{{Type: "bind", Source: filepath.Join(paths.Home, "credentials"), Target: "/run/secrets/credentials", ReadOnly: true}}
-	if cfg.GitWorktree.Mode != GitWorktreeReplace {
-		t.Fatalf("git_worktree.mode = %q", cfg.GitWorktree.Mode)
+	if cfg.GitWorktree.CommonDir != GitWorktreeInline {
+		t.Fatalf("git_worktree.common_dir = %q", cfg.GitWorktree.CommonDir)
 	}
 	if cfg.Image != "test:latest" || !cfg.Privileged || cfg.Runtime != "sysbox-runc" || !reflect.DeepEqual(cfg.CapAdd, []string{"NET_ADMIN"}) || !reflect.DeepEqual(cfg.Devices, []string{"/dev/net/tun"}) || cfg.Environment["HELLO"] != "world" || !reflect.DeepEqual(cfg.Volumes, want) {
 		t.Fatalf("unexpected configuration: %+v", cfg)
@@ -91,7 +91,7 @@ func TestLoadRejectsInvalidInput(t *testing.T) {
 		"environment:\n  A=B: c\n",
 		"lifecycle:\n  on_exec:\n    forward_env_vars: ['']\n",
 		"image: a\n---\nimage: b\n",
-		"git_worktree:\n  mode: link\n",
+		"git_worktree:\n  common_dir: link\n",
 		"volumes:\n  - type: volume\n    source: ../escape\n    target: /data\n",
 		"volumes:\n  - type: volume\n    target: /data\n  - type: volume\n    target: /data/\n",
 		"volumes:\n  - type: tmpfs\n    target: /data\n",
@@ -150,6 +150,10 @@ func TestLoadRejectsLegacyLifecycle(t *testing.T) {
 		"lifecycle:\n  on_start:\n    file: start.sh\n":    "lifecycle.on_start lists its scripts under scripts",
 		"lifecycle:\n  on_create:\n    - file: start.sh\n": "lifecycle.on_create lists its scripts under scripts",
 		"on_exec:\n  forward_env_vars: [TOKEN]\n":          "on_exec belongs under lifecycle",
+		"git_worktree:\n  mode: replace\n":                 "common_dir: inline",
+		"git_worktree:\n  mode: mount-common-dir\n":        "common_dir: mount",
+		"git_worktree:\n  mode: none\n":                    "common_dir: off",
+		"git_worktree:\n  mode: other\n":                   "renamed to git_worktree.common_dir",
 	} {
 		dir := testutil.Config(t, content)
 		if err := os.WriteFile(filepath.Join(dir, "start.sh"), []byte("true\n"), 0600); err != nil {

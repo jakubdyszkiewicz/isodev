@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=https://isodev.dyszkiewicz.me/config.schema.json
+# gh and Git over HTTPS with a GitHub token that the egress proxy on the host
+# adds to requests.
+image: isodev-github-egress-proxy:latest
+build:
+  context: image
+egress_proxy:
+  enabled: true
+environment:
+  # A placeholder: gh refuses to run without a token, and the proxy replaces
+  # whatever it sends.
+  GH_TOKEN: isodev-egress-proxy

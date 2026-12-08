@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=https://isodev.dyszkiewicz.me/config.schema.json
+# Codex with a ChatGPT login that the egress proxy on the host keeps and adds to
+# requests.
+image: isodev-codex-egress-proxy:latest
+build:
+  context: image
+egress_proxy:
+  enabled: true
+lifecycle:
+  on_create:
+    scripts:
+      - file: hooks/create-codex-auth.sh

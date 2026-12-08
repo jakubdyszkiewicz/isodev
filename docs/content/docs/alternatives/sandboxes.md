@@ -14,7 +14,7 @@ If your main concern is containing an agent rather than giving it a full develop
 - **Stronger isolation.** A microVM doesn't share the host kernel, and the agent can run Docker without a privileged container.
 - **Network and credential proxy.** Traffic goes through a proxy with allow and deny rules, and blocked destinations can be approved one at a time. You store a key with `sbx secret set`, and the proxy adds it to outbound requests, so the agent never sees it.
 
-Isodev runs [Docker-in-Docker](../../guides/docker-sysbox) in an unprivileged container with [Sysbox](https://github.com/nestybox/sysbox), which must be installed where Docker runs; without it, Docker-in-Docker needs a [privileged container](../../guides/docker). Either way, the container shares the host kernel.
+Isodev runs [Docker-in-Docker](../../guides/docker) in an unprivileged container with [Sysbox](https://github.com/nestybox/sysbox), which must be installed where Docker runs; without it, Docker-in-Docker needs a privileged container. Either way, the container shares the host kernel.
 
 ## Overhead
 
@@ -36,7 +36,7 @@ Sandboxes also keep each agent's configuration separate ([sbx#113](https://githu
 - **Settings.** Skills, MCP servers, permissions and plugins have to be copied into each sandbox and kept in sync.
 - **Tools on the host.** Paseo needs the agent's directory to show a conversation's full history, and resuming a session on the host needs the session files there.
 
-The cost of sharing is the reverse: a container that shares the directory can read transcripts from every project and change settings, hooks and plugins that your host sessions load. See [Claude Code](../../guides/claude-code#trade-offs).
+The cost of sharing is the reverse: a container that shares the directory can read transcripts from every project and change settings, hooks and plugins that your host sessions load. See [Claude Code](../../guides/claude-code#share-transcripts) for sharing only the transcripts.
 
 ## Which to use
 

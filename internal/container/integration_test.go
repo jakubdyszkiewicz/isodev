@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/jakubdyszkiewicz/isodev/internal/config"
+	"github.com/jakubdyszkiewicz/isodev/internal/egressproxy"
+	"github.com/jakubdyszkiewicz/isodev/internal/secrets"
 	"github.com/jakubdyszkiewicz/isodev/internal/shell"
 	"github.com/jakubdyszkiewicz/isodev/internal/testutil"
 )
@@ -393,5 +395,87 @@ func TestDestroyDeletedWorkspace(t *testing.T) {
 	}
 	if exists("container", "inspect", r.Container) || exists("volume", "inspect", r.Container+"-data") {
 		t.Fatal("resources remain")
+	}
+}
+
+// With the egress proxy enabled, the container trusts its CA before the
+// scripts run, without the proxy running.
+func TestTrustEgressCAIntegration(t *testing.T) {
+	testutil.RequireDocker(t)
+	if out, err := shell.Run("docker", "run", "--rm", "--add-host", "probe:host-gateway", "ubuntu:24.04", "true"); err != nil {
+		t.Skipf("this Docker daemon can't resolve host-gateway, which the egress proxy needs: %v %s", err, out)
+	}
+	dir := testutil.Config(t, `image: ubuntu:24.04
+egress_proxy:
+  enabled: true
+lifecycle:
+  on_start:
+    scripts:
+      - file: start.sh
+`)
+	script := `cp "$NODE_EXTRA_CA_CERTS" ca.crt && cp "$SSL_CERT_FILE" bundle.crt` + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "start.sh"), []byte(script), 0600); err != nil {
+		t.Fatal(err)
+	}
+	workspace := t.TempDir()
+	r, err := Provision(workspace, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = Destroy(workspace) })
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca, err := egressproxy.LoadCA(secrets.Open())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(workspace, "ca.crt"))
+	if err != nil || string(got) != string(ca.CertPEM) {
+		t.Fatalf("NODE_EXTRA_CA_CERTS has %q, %v; want the CA certificate", got, err)
+	}
+	bundle, err := os.ReadFile(filepath.Join(workspace, "bundle.crt"))
+	if err != nil || !strings.HasSuffix(string(bundle), string(ca.CertPEM)) {
+		t.Fatalf("SSL_CERT_FILE doesn't end with the CA certificate: %v", err)
+	}
+	// A restart installs the CA again, so a rotated one replaces the old.
+	if _, err := egressproxy.RotateCA(secrets.Open(), cfg.EgressProxy); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := shell.Run("docker", "stop", r.Container); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Provision(workspace, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	rotated, _ := egressproxy.LoadCA(secrets.Open())
+	if got, _ := os.ReadFile(filepath.Join(workspace, "ca.crt")); string(got) != string(rotated.CertPEM) || string(got) == string(ca.CertPEM) {
+		t.Fatal("the restarted container doesn't have the rotated CA")
+	}
+}
+
+// The trust script works in images with and without a trust store tool or a
+// system bundle.
+func TestTrustEgressCAScriptIntegration(t *testing.T) {
+	testutil.RequireDocker(t)
+	cert := "-----BEGIN CERTIFICATE-----\ntest\n-----END CERTIFICATE-----\n"
+	for _, image := range []string{"ubuntu:24.04", "alpine:3"} {
+		t.Run(image, func(t *testing.T) {
+			name := "isodev-trust-ca-test-" + strings.NewReplacer(":", "-", ".", "-").Replace(image)
+			_, _ = shell.Run("docker", "rm", "-f", name)
+			if out, err := shell.Run("docker", "run", "-d", "--name", name, image, "sleep", "infinity"); err != nil {
+				t.Fatalf("%v %s", err, out)
+			}
+			t.Cleanup(func() { _, _ = shell.Run("docker", "rm", "-f", name) })
+			if err := runTrustEgressCA(Record{Container: name}, strings.NewReader(cert)); err != nil {
+				t.Fatal(err)
+			}
+			got, err := shell.Run("docker", "exec", name, "cat", egressCACert, egressCABundle)
+			// shell.Run trims the output.
+			if err != nil || !strings.HasPrefix(got, cert) || !strings.HasSuffix(got, strings.TrimSpace(cert)) {
+				t.Fatalf("the certificate and bundle are %q, %v", got, err)
+			}
+		})
 	}
 }

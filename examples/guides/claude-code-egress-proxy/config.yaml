@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=https://isodev.dyszkiewicz.me/config.schema.json
+# Claude Code with a subscription token or API key that the egress proxy on the
+# host adds to requests.
+image: isodev-claude-code-egress-proxy:latest
+build:
+  context: image
+egress_proxy:
+  enabled: true
+environment:
+  # A placeholder that the proxy replaces with the subscription token. For an
+  # API key, set ANTHROPIC_API_KEY instead, not both.
+  CLAUDE_CODE_OAUTH_TOKEN: isodev-egress-proxy

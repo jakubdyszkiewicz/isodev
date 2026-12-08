@@ -108,14 +108,24 @@ func LaunchIO(container string, args []string, forwardPaseoEnv bool, input io.Re
 	return err
 }
 
-func enterArgs(container string) []string {
-	return []string{"exec", "-it", container, "sh", "-c", `if command -v fish >/dev/null 2>&1; then exec fish -i; elif command -v bash >/dev/null 2>&1; then exec bash -i; else exec sh -i; fi`}
+func enterArgs(container string) ([]string, error) {
+	cfg, err := config.Load()
+	if err != nil {
+		return nil, err
+	}
+	a := []string{"exec", "-it"}
+	a = append(a, forwardedEnvArgs(cfg.Lifecycle.OnExec.ForwardEnvVars, false)...)
+	return append(a, container, "sh", "-c", `if command -v fish >/dev/null 2>&1; then exec fish -i; elif command -v bash >/dev/null 2>&1; then exec bash -i; else exec sh -i; fi`), nil
 }
 
 // Enter opens an interactive shell in the container: Fish if installed,
-// otherwise Bash or sh.
+// otherwise Bash or sh. The shell gets the forwarded environment variables.
 func Enter(r Record) error {
-	c := exec.Command("docker", enterArgs(r.Container)...)
+	a, err := enterArgs(r.Container)
+	if err != nil {
+		return err
+	}
+	c := exec.Command("docker", a...)
 	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
 	return c.Run()
 }

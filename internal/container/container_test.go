@@ -135,6 +135,25 @@ func TestForwardExecEnvironment(t *testing.T) {
 	}
 }
 
+func TestEnterForwardsEnvironment(t *testing.T) {
+	testutil.Config(t, "lifecycle:\n  on_exec:\n    forward_env_vars: [EXAMPLE_TOKEN, NOT_SET]\n")
+	t.Setenv("EXAMPLE_TOKEN", "secret-value")
+	t.Setenv("NOT_SET", "")
+	os.Unsetenv("NOT_SET")
+	t.Setenv("PASEO_AGENT_ID", "agent")
+	got, err := enterArgs("isodev-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"exec", "-it", "--env", "EXAMPLE_TOKEN", "isodev-test", "sh", "-c"}
+	if !reflect.DeepEqual(got[:len(want)], want) {
+		t.Fatalf("got %v, want it to start with %v", got, want)
+	}
+	if strings.Contains(strings.Join(got, " "), "secret-value") {
+		t.Fatalf("the value is in the arguments: %v", got)
+	}
+}
+
 func TestProvisionAcceptsOrdinaryWorkspace(t *testing.T) {
 	testutil.Config(t, "image: ubuntu:24.04\n")
 	workspace := t.TempDir()
@@ -211,6 +230,7 @@ func TestRunArgsEgressProxy(t *testing.T) {
 		"--env HTTPS_PROXY=http://worker:EGRESS-PROXY-TOKEN@host.docker.internal:9000", "--env https_proxy=http://worker:EGRESS-PROXY-TOKEN@host.docker.internal:9000",
 		"--env NO_PROXY=localhost,127.0.0.1,::1,host.docker.internal", "--env no_proxy=localhost,",
 		"--env ISODEV_EGRESS_PROXY_URL=http://worker:EGRESS-PROXY-TOKEN@host.docker.internal:9000", "--add-host host.docker.internal:host-gateway",
+		"--env NODE_EXTRA_CA_CERTS=" + egressCACert, "--env SSL_CERT_FILE=" + egressCABundle,
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in: %s", want, got)
@@ -228,5 +248,37 @@ func TestRunArgsEgressProxy(t *testing.T) {
 	got = load("image: test:latest\nenvironment:\n  https_proxy: http://mine:1\negress_proxy:\n  enabled: true\n")
 	if strings.Contains(got, "HTTPS_PROXY=") || !strings.Contains(got, "--env https_proxy=http://mine:1") || !strings.Contains(got, "ISODEV_EGRESS_PROXY_URL=http://worker:EGRESS-PROXY-TOKEN@host.docker.internal:9870") {
 		t.Errorf("the user's proxy was overridden: %s", got)
+	}
+	got = load("image: test:latest\nenvironment:\n  SSL_CERT_FILE: /mine.pem\negress_proxy:\n  enabled: true\n")
+	if strings.Contains(got, "SSL_CERT_FILE="+egressCABundle) || !strings.Contains(got, "NODE_EXTRA_CA_CERTS="+egressCACert) {
+		t.Errorf("the user's SSL_CERT_FILE was overridden: %s", got)
+	}
+	// Without trust_ca, Isodev leaves the CA to the image.
+	got = load("image: test:latest\negress_proxy:\n  enabled: true\n  trust_ca: false\n")
+	if strings.Contains(got, "NODE_EXTRA_CA_CERTS") || strings.Contains(got, "SSL_CERT_FILE") || !strings.Contains(got, "HTTPS_PROXY=") {
+		t.Errorf("trust_ca: false still set the CA variables: %s", got)
+	}
+}
+
+func TestPreviewTrustEgressCA(t *testing.T) {
+	r := Record{Container: "worker"}
+	for _, tc := range []struct {
+		config string
+		want   bool
+	}{
+		{"egress_proxy:\n  enabled: true\n", true},
+		{"egress_proxy:\n  enabled: true\n  trust_ca: false\n", false},
+		{"egress_proxy:\n  trust_ca: true\n", false},
+	} {
+		testutil.Config(t, tc.config)
+		cfg, err := config.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out strings.Builder
+		previewTrustEgressCA(&out, r, cfg)
+		if got := strings.Contains(out.String(), "docker exec -i --user 0 worker sh -c"); got != tc.want {
+			t.Errorf("%q: preview = %q", tc.config, out.String())
+		}
 	}
 }

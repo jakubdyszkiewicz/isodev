@@ -16,7 +16,7 @@ func setupOptions(source string) workspace.Options {
 }
 
 // Setup prepares a Zed worktree, which may have a detached HEAD, and its
-// container, following git_worktree.mode.
+// container, following git_worktree.common_dir.
 func Setup(path, source string) (workspace.Result, error) {
 	result, err := workspace.Up(path, setupOptions(source))
 	if err != nil && result.Worktree != nil {

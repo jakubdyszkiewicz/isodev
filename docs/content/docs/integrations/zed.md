@@ -26,7 +26,7 @@ A project can instead define the task in `.zed/tasks.json`; put it in an array i
 }
 ```
 
-Open a worktree, then run the task from **Task: Spawn**. Setup starts a container with the workspace at the same absolute path, handling the worktree as [`git_worktree.mode`](../../git-worktrees) says. Setup fails if the mode isn't set.
+Open a worktree, then run the task from **Task: Spawn**. Setup starts a container with the workspace at the same absolute path, handling the worktree as [`git_worktree.common_dir`](../../git-worktrees) says. Setup fails if it isn't set.
 
 {{< callout type="info" >}}
 When Zed connects over SSH, the Zed application and the SSH server have separate settings. Check which task file Zed loads.
@@ -40,7 +40,7 @@ Before Zed archives or deletes the worktree, run:
 isodev int zed teardown --workspace /path/to/worktree
 ```
 
-Teardown removes the container and, if the worktree was replaced, restores it. With `mode: replace`, it fetches the worktree's commits, including a detached HEAD, into `isodev-NAME/*` refs in the main checkout and fast-forwards the restored worktree to them when it can; see [Restore](../../git-worktrees#restore). The independent repository is archived under `.isodev-git-archive/`, and is lost if Zed deletes the worktree directory, but the fetched commits stay in the main checkout.
+Teardown removes the container and, if the worktree was replaced, restores it. With `common_dir: inline`, it fetches the worktree's commits, including a detached HEAD, into `isodev-NAME/*` refs in the main checkout and fast-forwards the restored worktree to them when it can; see [Restore](../../git-worktrees#restore). The independent repository is archived under `.isodev-git-archive/`, and is lost if Zed deletes the worktree directory, but the fetched commits stay in the main checkout.
 
 ## ACP agents
 

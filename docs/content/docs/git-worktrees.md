@@ -3,38 +3,24 @@ title: Git worktrees
 weight: 6
 ---
 
-A linked Git worktree has a `.git` file that points into the main repository's Git directory, which Git calls the *common directory*. A container that only mounts the worktree doesn't have that directory, so Git doesn't work in it. `git_worktree.mode` chooses what Isodev does about it:
+A linked Git worktree has a `.git` file that points into the main repository's Git directory, which Git calls the *common directory*. A container that only mounts the worktree doesn't have that directory, so Git doesn't work in it. `git_worktree.common_dir` chooses what Isodev does about it:
 
 ```yaml {filename="~/.config/isodev/config.yaml"}
 git_worktree:
-  mode: replace # or mount-common-dir, or none
+  common_dir: inline # or mount, or off
 ```
 
-| Mode | Git in the container | Commits reach the main repository | The container can write to |
+| `common_dir` | Git in the container | Commits reach the main repository | The container can write to |
 | --- | --- | --- | --- |
-| `none` | Doesn't work | Only if you commit on the host | The worktree |
-| `mount-common-dir` | Works | Immediately | The worktree and the main repository's `.git` |
-| `replace` | Works | When you fetch them, and on `isodev down` | The worktree |
+| `inline` | Works | When you fetch them, and on `isodev down` | The worktree |
+| `mount` | Works | Immediately | The worktree and the main repository's `.git` |
+| `off` | Doesn't work | Only if you commit on the host | The worktree |
 
-The mode applies when a container is created. To switch modes, change it and run `isodev up --recreate`. If the worktree was replaced and the new mode isn't `replace`, Isodev restores it first, as `isodev down` does.
+The setting applies when a container is created. To switch, change it and run `isodev up --recreate`. If the worktree was inlined and the new value isn't `inline`, Isodev restores it first, as `isodev down` does.
 
-## none
+## inline
 
-Isodev mounts only the worktree. Use it when you don't need Git in the container, for example when you commit from the host.
-
-## mount-common-dir
-
-Isodev mounts the main repository's Git directory, and the workspace, at their host paths, so the worktree's `.git` file resolves in the container. Commits, branches and stashes made in the container go straight into the main repository. Because both are at their host paths, this works with ordinary worktrees; worktrees with relative paths aren't needed.
-
-- **The container can write to the whole repository:** every branch, the config and `.git/hooks`. A hook written in the container runs on the host the next time you run Git there.
-- **`git worktree prune` in the container deletes other worktrees' registrations**, because their directories don't exist in the container. Isodev sets `gc.worktreePruneExpire=never` in the container, so automatic `git gc` doesn't prune them, but an explicit `git worktree prune` still does. The setting is passed with `GIT_CONFIG_COUNT`; if `environment` sets `GIT_CONFIG_COUNT`, Isodev leaves it out.
-- The workspace is mounted at its host path instead of `/workspaces/NAME`.
-
-It's less secure than `replace`, but more convenient.
-
-## replace
-
-Before creating the container, Isodev replaces the worktree's `.git` file with an independent repository, so Git works in the container without access to the main repository. `isodev down`, and Paseo and Zed teardown, restore it.
+Before creating the container, Isodev replaces the worktree's `.git` file with an independent repository, inline in the worktree, so Git works in the container without access to the main repository. `isodev down`, and Paseo and Zed teardown, restore it.
 
 ### Replace
 
@@ -72,8 +58,22 @@ Restoring fetches the worktree's branches into `isodev-NAME/BRANCH` refs in the 
 The same steps are available without containers:
 
 ```sh
-isodev int git-worktree replace --worktree-path PATH
+isodev int git-worktree inline --worktree-path PATH
 isodev int git-worktree restore --worktree-path PATH
 ```
 
-`replace` finds the main checkout from the worktree; pass `--source-path` to choose it. Unlike `isodev up`, it requires the worktree to be on a branch.
+`inline` finds the main checkout from the worktree; pass `--source-path` to choose it. Unlike `isodev up`, it requires the worktree to be on a branch.
+
+## mount
+
+Isodev mounts the main repository's Git directory, and the workspace, at their host paths, so the worktree's `.git` file resolves in the container. Commits, branches and stashes made in the container go straight into the main repository. Because both are at their host paths, this works with ordinary worktrees; worktrees with relative paths aren't needed.
+
+- **The container can write to the whole repository:** every branch, the config and `.git/hooks`. A hook written in the container runs on the host the next time you run Git there.
+- **`git worktree prune` in the container deletes other worktrees' registrations**, because their directories don't exist in the container. Isodev sets `gc.worktreePruneExpire=never` in the container, so automatic `git gc` doesn't prune them, but an explicit `git worktree prune` still does. The setting is passed with `GIT_CONFIG_COUNT`; if `environment` sets `GIT_CONFIG_COUNT`, Isodev leaves it out.
+- The workspace is mounted at its host path instead of `/workspaces/NAME`.
+
+It's less secure than `inline`, but more convenient.
+
+## off
+
+Isodev mounts only the worktree. Use it when you don't need Git in the container, for example when you commit from the host.
