@@ -1,9 +1,0 @@
-# yaml-language-server: $schema=https://isodev.dyszkiewicz.me/config.schema.json
-# Each project's toolchain, installed with mise when its container is created.
-image: isodev-mise:latest
-build:
-  context: image
-lifecycle:
-  on_create:
-    scripts:
-      - file: hooks/mise.sh

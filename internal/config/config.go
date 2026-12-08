@@ -118,8 +118,10 @@ func EgressProxyServiceHosts() map[string][]string {
 
 // EgressProxy configures the egress proxy and whether containers use it.
 type EgressProxy struct {
-	// Send HTTPS requests from new containers through the egress proxy: Isodev sets `HTTPS_PROXY`, `NO_PROXY` and `ISODEV_EGRESS_PROXY_URL` in the container and makes `host.docker.internal` resolve to the host. The URLs carry a token that identifies the container to the proxy, which refuses requests without one. Variables you set in `environment` win. The proxy must be running, and the container must trust its CA certificate.
+	// Send HTTPS requests from new containers through the egress proxy: Isodev sets `HTTPS_PROXY`, `NO_PROXY` and `ISODEV_EGRESS_PROXY_URL` in the container and makes `host.docker.internal` resolve to the host. The URLs carry a token that identifies the container to the proxy, which refuses requests without one. With `trust_ca`, the container also trusts the proxy's CA, which can only issue certificates for the hosts of the proxy's services. Variables you set in `environment` win. The proxy must be running.
 	Enabled bool `yaml:"enabled" json:"enabled"`
+	// Make containers trust the egress proxy's CA, so that the proxy can add credentials to their requests. Each time Isodev creates or starts a container, before its scripts, it writes the CA certificate to `/usr/local/share/isodev/egress-proxy-ca.crt` and adds it to the system's trust store with `update-ca-certificates` or `update-ca-trust`, if the image has either. New containers get `NODE_EXTRA_CA_CERTS`, pointing at the certificate, and `SSL_CERT_FILE`, pointing at `/usr/local/share/isodev/ca-certificates.crt`: the system's certificates and the proxy's. Set it to `false` if your image sets up trust itself.
+	TrustCA *bool `yaml:"trust_ca,omitempty" json:"trust_ca,omitempty"`
 	// Address the proxy listens on, as an IP address and a port. Containers connect to its port on `host.docker.internal`. The default is where that name leads: `127.0.0.1:9870` with Docker Desktop and OrbStack on macOS, which forward it to the host's loopback, and port 9870 on the address of the `docker0` bridge, usually `172.17.0.1`, with Docker Engine on Linux. `isodev config show` prints the address in use. The proxy only serves containers that Isodev created, which authenticate with a token; still, don't listen on an address that other machines reach.
 	Listen string `yaml:"listen" json:"listen"`
 	// OAuth services. For each, `isodev egress-proxy oauth login NAME` signs you in with the authorization code flow and PKCE, and the proxy adds the access token to requests to the service's hosts, refreshing it when it expires.
@@ -237,6 +239,10 @@ func (e EgressProxy) containerURL(user *url.Userinfo) string {
 	return (&url.URL{Scheme: "http", User: user, Host: net.JoinHostPort(EgressProxyHost, port)}).String()
 }
 
+// TrustsCA reports whether containers trust the proxy's CA. It defaults to
+// true.
+func (e EgressProxy) TrustsCA() bool { return e.TrustCA == nil || *e.TrustCA }
+
 // OAuthService returns the OAuth service called name.
 func (e EgressProxy) OAuthService(name string) (OAuthService, bool) {
 	for _, s := range e.OAuth {
@@ -295,15 +301,15 @@ type OAuthLogin struct {
 
 // Git worktree modes.
 const (
-	GitWorktreeNone           = "none"
-	GitWorktreeMountCommonDir = "mount-common-dir"
-	GitWorktreeReplace        = "replace"
+	GitWorktreeOff    = "off"
+	GitWorktreeMount  = "mount"
+	GitWorktreeInline = "inline"
 )
 
 // GitWorktree configures how linked Git worktrees work in containers.
 type GitWorktree struct {
-	// `none` mounts only the worktree, so Git doesn't work in the container. `mount-common-dir` also mounts the main repository's Git directory, Git's common directory, read-write at its host path, and the workspace at its host path. `replace` replaces the worktree's link with an independent repository before the container is created, and `isodev down` restores it. The mode applies when a container is created, so switch modes with `isodev up --recreate`; a replaced worktree is then restored first if the new mode isn't `replace`. When unset in a worktree, `isodev up` warns and uses `none`, and Paseo and Zed setup fail.
-	Mode string `yaml:"mode" json:"mode" jsonschema:"enum=none,enum=mount-common-dir,enum=replace"`
+	// What happens to the main repository's Git directory, which Git calls the common directory and which a linked worktree's `.git` file points to. `mount` mounts it read-write at its host path, and the workspace at its host path, so commits go straight into the main repository. `inline` replaces the worktree's `.git` file with an independent repository before the container is created, so the container has no access to the main repository, and `isodev down` restores the link. `off` leaves it alone, so Git doesn't work in the container. It applies when a container is created, so switch with `isodev up --recreate`; an inlined worktree is then restored first if the new value isn't `inline`. When unset in a worktree, `isodev up` warns and uses `off`, and Paseo and Zed setup fail.
+	CommonDir string `yaml:"common_dir" json:"common_dir" jsonschema:"enum=mount,enum=inline,enum=off"`
 }
 
 // Build configures building the image.
@@ -338,7 +344,7 @@ type Lifecycle struct {
 	OnCreate Stage `yaml:"on_create" json:"on_create"`
 	// Runs in each new container before `on_create`, and again whenever Isodev starts a stopped container with `up`, `start`, or Paseo or Zed setup, using the current configuration. If a script fails, the rest are skipped: a new container and its network are removed, and a started container is stopped again. Starting a container with `docker start` skips it.
 	OnStart Stage `yaml:"on_start" json:"on_start"`
-	// Applied each time Isodev runs a command in a container: `isodev exec`, and Paseo and Zed agent launches. Changes apply without recreating the container.
+	// Applied each time Isodev runs a command or opens a shell in a container: `isodev exec`, `isodev enter`, and Paseo and Zed agent launches. Changes apply without recreating the container.
 	OnExec Exec `yaml:"on_exec" json:"on_exec"`
 }
 
@@ -357,7 +363,7 @@ type Script struct {
 
 // Exec configures commands that isodev runs in containers.
 type Exec struct {
-	// Names of environment variables copied from the invoking process into each command. Values are read on every invocation and passed by name, so they don't appear in process arguments. Unset variables are omitted; empty values are forwarded. Forward secrets only to containers and commands you trust.
+	// Names of environment variables copied from the invoking process into each command and shell. Values are read on every invocation and passed by name, so they don't appear in process arguments. Unset variables are omitted; empty values are forwarded. Forward secrets only to containers and commands you trust.
 	ForwardEnvVars []string `yaml:"forward_env_vars" json:"forward_env_vars"`
 }
 
@@ -419,10 +425,10 @@ func Load() (Config, error) {
 			return cfg, fmt.Errorf("invalid lifecycle.on_exec environment variable name %q", name)
 		}
 	}
-	switch cfg.GitWorktree.Mode {
-	case "", GitWorktreeNone, GitWorktreeMountCommonDir, GitWorktreeReplace:
+	switch cfg.GitWorktree.CommonDir {
+	case "", GitWorktreeMount, GitWorktreeInline, GitWorktreeOff:
 	default:
-		return cfg, fmt.Errorf("git_worktree.mode: unknown mode %q; use %s, %s or %s", cfg.GitWorktree.Mode, GitWorktreeNone, GitWorktreeMountCommonDir, GitWorktreeReplace)
+		return cfg, fmt.Errorf("git_worktree.common_dir: unknown value %q; use %s, %s or %s", cfg.GitWorktree.CommonDir, GitWorktreeInline, GitWorktreeMount, GitWorktreeOff)
 	}
 	if err := cfg.EgressProxy.validate(); err != nil {
 		return cfg, fmt.Errorf("egress_proxy.%w", err)
@@ -502,6 +508,10 @@ var (
 func (e *EgressProxy) validate() error {
 	if e.Listen == "" {
 		e.Listen = defaultListen()
+	}
+	if e.TrustCA == nil {
+		trust := true
+		e.TrustCA = &trust
 	}
 	host, port, err := net.SplitHostPort(e.Listen)
 	if err != nil || host == "" || net.ParseIP(host) == nil {
@@ -632,6 +642,13 @@ func checkLegacy(data []byte) error {
 	}
 	if exec := mappingValue(root, "on_exec"); exec != nil {
 		return fmt.Errorf("line %d: on_exec belongs under lifecycle; write it as:\n  lifecycle:\n    on_exec:\n      forward_env_vars: [NAME]", exec.Line)
+	}
+	if mode := mappingValue(mappingValue(root, "git_worktree"), "mode"); mode != nil {
+		renamed := map[string]string{"replace": GitWorktreeInline, "mount-common-dir": GitWorktreeMount, "none": GitWorktreeOff}
+		if value, ok := renamed[mode.Value]; ok {
+			return fmt.Errorf("line %d: git_worktree.mode was renamed; write it as:\n  git_worktree:\n    common_dir: %s", mode.Line, value)
+		}
+		return fmt.Errorf("line %d: git_worktree.mode was renamed to git_worktree.common_dir, with the values %s, %s and %s", mode.Line, GitWorktreeInline, GitWorktreeMount, GitWorktreeOff)
 	}
 	lifecycle := mappingValue(root, "lifecycle")
 	for _, name := range []string{"on_start", "on_create"} {

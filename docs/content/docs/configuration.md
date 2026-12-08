@@ -188,13 +188,13 @@ Script path. `~/` is the host user's home, and relative paths are relative to `~
 
 object
 
-Applied each time Isodev runs a command in a container: `isodev exec`, and Paseo and Zed agent launches. Changes apply without recreating the container.
+Applied each time Isodev runs a command or opens a shell in a container: `isodev exec`, `isodev enter`, and Paseo and Zed agent launches. Changes apply without recreating the container.
 
 ### `lifecycle.on_exec.forward_env_vars`
 
 list of strings
 
-Names of environment variables copied from the invoking process into each command. Values are read on every invocation and passed by name, so they don't appear in process arguments. Unset variables are omitted; empty values are forwarded. Forward secrets only to containers and commands you trust.
+Names of environment variables copied from the invoking process into each command and shell. Values are read on every invocation and passed by name, so they don't appear in process arguments. Unset variables are omitted; empty values are forwarded. Forward secrets only to containers and commands you trust.
 
 ### `git_worktree`
 
@@ -202,11 +202,11 @@ object
 
 How Isodev handles a workspace that is a linked Git worktree. A worktree's `.git` file points into the main repository's Git directory, which the container doesn't have unless Isodev provides it.
 
-### `git_worktree.mode`
+### `git_worktree.common_dir`
 
-`none` or `mount-common-dir` or `replace`
+`mount` or `inline` or `off`
 
-`none` mounts only the worktree, so Git doesn't work in the container. `mount-common-dir` also mounts the main repository's Git directory, Git's common directory, read-write at its host path, and the workspace at its host path. `replace` replaces the worktree's link with an independent repository before the container is created, and `isodev down` restores it. The mode applies when a container is created, so switch modes with `isodev up --recreate`; a replaced worktree is then restored first if the new mode isn't `replace`. When unset in a worktree, `isodev up` warns and uses `none`, and Paseo and Zed setup fail.
+What happens to the main repository's Git directory, which Git calls the common directory and which a linked worktree's `.git` file points to. `mount` mounts it read-write at its host path, and the workspace at its host path, so commits go straight into the main repository. `inline` replaces the worktree's `.git` file with an independent repository before the container is created, so the container has no access to the main repository, and `isodev down` restores the link. `off` leaves it alone, so Git doesn't work in the container. It applies when a container is created, so switch with `isodev up --recreate`; an inlined worktree is then restored first if the new value isn't `inline`. When unset in a worktree, `isodev up` warns and uses `off`, and Paseo and Zed setup fail.
 
 ### `egress_proxy`
 
@@ -218,7 +218,13 @@ The optional egress proxy, a host process started with `isodev egress-proxy serv
 
 boolean
 
-Send HTTPS requests from new containers through the egress proxy: Isodev sets `HTTPS_PROXY`, `NO_PROXY` and `ISODEV_EGRESS_PROXY_URL` in the container and makes `host.docker.internal` resolve to the host. The URLs carry a token that identifies the container to the proxy, which refuses requests without one. Variables you set in `environment` win. The proxy must be running, and the container must trust its CA certificate.
+Send HTTPS requests from new containers through the egress proxy: Isodev sets `HTTPS_PROXY`, `NO_PROXY` and `ISODEV_EGRESS_PROXY_URL` in the container and makes `host.docker.internal` resolve to the host. The URLs carry a token that identifies the container to the proxy, which refuses requests without one. With `trust_ca`, the container also trusts the proxy's CA, which can only issue certificates for the hosts of the proxy's services. Variables you set in `environment` win. The proxy must be running.
+
+### `egress_proxy.trust_ca`
+
+boolean · default `true`
+
+Make containers trust the egress proxy's CA, so that the proxy can add credentials to their requests. Each time Isodev creates or starts a container, before its scripts, it writes the CA certificate to `/usr/local/share/isodev/egress-proxy-ca.crt` and adds it to the system's trust store with `update-ca-certificates` or `update-ca-trust`, if the image has either. New containers get `NODE_EXTRA_CA_CERTS`, pointing at the certificate, and `SSL_CERT_FILE`, pointing at `/usr/local/share/isodev/ca-certificates.crt`: the system's certificates and the proxy's. Set it to `false` if your image sets up trust itself.
 
 ### `egress_proxy.listen`
 

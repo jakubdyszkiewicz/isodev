@@ -20,10 +20,10 @@ Add both hooks to a project's `paseo.json`:
 }
 ```
 
-- **Setup** runs for every new worktree, regardless of provider. It starts a container with the workspace mounted at the same path, handling the worktree as [`git_worktree.mode`](../../git-worktrees) says. Setup fails if the mode isn't set.
+- **Setup** runs for every new worktree, regardless of provider. It starts a container with the workspace mounted at the same path, handling the worktree as [`git_worktree.common_dir`](../../git-worktrees) says. Setup fails if it isn't set.
 - **Teardown** removes the container and, if the worktree was replaced, restores it so Paseo can archive it.
 
-With `mode: replace`, teardown fetches the worktree's commits into `isodev-NAME/*` refs in the main checkout and fast-forwards the restored worktree to them when it can; see [Restore](../../git-worktrees#restore). The commits stay in the main checkout after Paseo removes the directory.
+With `common_dir: inline`, teardown fetches the worktree's commits into `isodev-NAME/*` refs in the main checkout and fast-forwards the restored worktree to them when it can; see [Restore](../../git-worktrees#restore). The commits stay in the main checkout after Paseo removes the directory.
 
 ### Install a provider
 
@@ -40,7 +40,7 @@ The installer backs up `~/.paseo/config.json` before changing it. Paseo agent to
 
 The container image must include the agent and its credentials; follow the guide for your agent:
 
-- [Claude Code](../../guides/claude-code). Paseo reads Claude transcripts from the host's `~/.claude` to restore and rewind conversations, so the guide shares that directory with the container.
+- [Claude Code](../../guides/claude-code). Paseo reads Claude transcripts from the host's `~/.claude/projects` to restore and rewind conversations, so [share that directory](../../guides/claude-code#share-transcripts) with the container.
 - [Codex](../../guides/codex)
 - [OpenCode](../../guides/opencode). ACP terminal and file capabilities are disabled on the host.
 

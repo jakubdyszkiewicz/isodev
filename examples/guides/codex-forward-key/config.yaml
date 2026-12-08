@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://isodev.dyszkiewicz.me/config.schema.json
+# Codex with an OpenAI API key from the host's environment.
+image: isodev-codex-forward-key:latest
+build:
+  context: image
+lifecycle:
+  on_exec:
+    forward_env_vars: [OPENAI_API_KEY]

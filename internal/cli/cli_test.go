@@ -92,7 +92,7 @@ func TestDryRunUpDefaultsToCurrentDirectory(t *testing.T) {
 }
 
 func TestDryRunPaseoSetupWithoutBranch(t *testing.T) {
-	testutil.Config(t, "image: ubuntu:24.04\ngit_worktree:\n  mode: replace\n")
+	testutil.Config(t, "image: ubuntu:24.04\ngit_worktree:\n  common_dir: inline\n")
 	repo, work := newWorktree(t)
 	t.Setenv("PASEO_WORKTREE_PATH", work)
 	t.Setenv("PASEO_SOURCE_CHECKOUT_PATH", repo)
@@ -111,8 +111,8 @@ func TestDryRunPaseoSetupWithoutBranch(t *testing.T) {
 
 func TestIntegrationAliasesDryRun(t *testing.T) {
 	for _, args := range [][]string{
-		{"--dry-run", "integration", "git-worktree", "replace", "--worktree-path", "/worktree", "--source-path", "/source"},
-		{"--dry-run", "int", "git-worktree", "replace", "--worktree-path", "/worktree", "--source-path", "/source"},
+		{"--dry-run", "integration", "git-worktree", "inline", "--worktree-path", "/worktree", "--source-path", "/source"},
+		{"--dry-run", "int", "git-worktree", "inline", "--worktree-path", "/worktree", "--source-path", "/source"},
 	} {
 		var out bytes.Buffer
 		cmd := NewRootCommand()

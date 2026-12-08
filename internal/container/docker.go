@@ -168,6 +168,13 @@ func withEgressProxyToken(r Record, cfg config.Config, args []string) ([]string,
 	return out, nil
 }
 
+// envVar is a variable that Isodev sets in new containers, under each of its
+// names.
+type envVar struct {
+	names []string
+	value string
+}
+
 // egressProxyArgs points the container at the egress proxy on the host.
 // Variables that the user set in environment are left alone, together with
 // their other spelling: tools read HTTPS_PROXY or https_proxy.
@@ -177,14 +184,15 @@ func egressProxyArgs(r Record, cfg config.Config) []string {
 	// direct.
 	const direct = "localhost,127.0.0.1,::1," + config.EgressProxyHost
 	var args []string
-	for _, v := range []struct {
-		names []string
-		value string
-	}{
+	vars := []envVar{
 		{[]string{"HTTPS_PROXY", "https_proxy"}, url},
 		{[]string{"NO_PROXY", "no_proxy"}, direct},
 		{[]string{"ISODEV_EGRESS_PROXY_URL"}, url},
-	} {
+	}
+	if trustsEgressCA(cfg) {
+		vars = append(vars, egressCAEnv()...)
+	}
+	for _, v := range vars {
 		set := false
 		for _, name := range v.names {
 			_, user := cfg.Environment[name]

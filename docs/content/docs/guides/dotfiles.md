@@ -1,6 +1,6 @@
 ---
-title: Shell and dotfiles
-weight: 11
+title: Dotfiles
+weight: 10
 ---
 
 Build your dotfiles into the image, so containers have your shell, its configuration and your command-line tools. This guide uses the author's dotfiles, [dotfishy](https://github.com/jakubdyszkiewicz/dotfishy), which set up Fish and tools such as fzf and bat with [mise](https://mise.jdx.dev).

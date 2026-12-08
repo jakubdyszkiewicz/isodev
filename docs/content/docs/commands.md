@@ -38,7 +38,7 @@ Creating a container builds the configured image, then runs the `on_start` and `
 
 With `--recreate`, replace the container with one that uses the current configuration. Workspace files and private volumes stay, but the rest of the container's private filesystem is removed; add `--renew-volumes` to empty the private volumes too. The image is built before the old container is removed, so a failed build leaves it in place; if the new container's scripts fail, the old container cannot be recovered. Without an existing container, `--recreate` creates one.
 
-If the workspace is a linked Git worktree, a new container follows `git_worktree.mode`: `mount-common-dir` also mounts the main repository's Git directory and the workspace at their host paths, and `replace` replaces the worktree's link first. A replaced worktree is restored first if the mode is set to something else. If the mode isn't set, `up` warns on stderr and Git won't work in the container.
+If the workspace is a linked Git worktree, a new container follows `git_worktree.common_dir`: `mount` also mounts the main repository's Git directory and the workspace at their host paths, and `inline` replaces the worktree's link with an independent repository first. A replaced worktree is restored first if `common_dir` is set to something else. If it isn't set, `up` warns on stderr and Git won't work in the container.
 
 ```text
 isodev up [flags]
@@ -105,6 +105,8 @@ isodev exec --workspace ~/src/other sh -c 'echo $HOME'
 
 Open an interactive shell in the workspace's container: Fish if it is installed, otherwise Bash or `sh`.
 
+Environment variables listed in `lifecycle.on_exec.forward_env_vars` are forwarded, with the values they have when the shell opens.
+
 ```text
 isodev enter [flags]
 ```
@@ -161,21 +163,21 @@ Optional integrations with Git worktrees, Paseo and Zed. The container commands 
 
 ### `isodev integration git-worktree`
 
-A linked worktree's `.git` file points into the main repository's Git directory, which a container that only mounts the worktree doesn't have. With `git_worktree.mode: replace`, `isodev up` and the Paseo and Zed setup replace the link with an independent repository, and `isodev down` and the teardowns restore it. These commands do the same by hand.
+A linked worktree's `.git` file points into the main repository's Git directory, which a container that only mounts the worktree doesn't have. With `git_worktree.common_dir: inline`, `isodev up` and the Paseo and Zed setup replace the link with an independent repository, and `isodev down` and the teardowns restore it. These commands do the same by hand.
 
 **Commands:**
 
-- [`replace`](#isodev-integration-git-worktree-replace): Replace a worktree's link with an independent repository
+- [`inline`](#isodev-integration-git-worktree-inline): Replace a worktree's link with an independent repository inline
 - [`restore`](#isodev-integration-git-worktree-restore): Restore a replaced worktree's link
 
-### `isodev integration git-worktree replace`
+### `isodev integration git-worktree inline`
 
-Replace a linked Git worktree's `.git` file with an independent repository. The workspace files, current branch and commit stay in place. New commits are stored in the worktree's own repository, and the main checkout gets a remote, `isodev-NAME`, to fetch them from. `NAME` is the worktree's name in the main repository, the directory under `.git/worktrees/`.
+Replace a linked Git worktree's `.git` file with an independent repository, inline in the worktree, as `git_worktree.common_dir: inline` does. The workspace files, current branch and commit stay in place. New commits are stored in the worktree's own repository, and the main checkout gets a remote, `isodev-NAME`, to fetch them from. `NAME` is the worktree's name in the main repository, the directory under `.git/worktrees/`.
 
 The worktree must be on a branch and have no staged or unstaged tracked changes. Untracked files are kept. The main checkout's cached `origin/*` refs and the branch's upstream are copied without contacting the remote; run `git fetch origin` to refresh them. The original worktree registration stays in place so the link can be restored.
 
 ```text
-isodev integration git-worktree replace [flags]
+isodev integration git-worktree inline [flags]
 ```
 
 **Flags:**
@@ -186,7 +188,7 @@ isodev integration git-worktree replace [flags]
 **Examples:**
 
 ```sh
-isodev int git-worktree replace --worktree-path /path/to/worktree
+isodev int git-worktree inline --worktree-path /path/to/worktree
 ```
 
 ### `isodev integration git-worktree restore`
@@ -227,7 +229,7 @@ Worktree hooks and agent providers for Paseo (https://paseo.sh). Add the `setup`
 
 Paseo worktree setup hook; add it to `paseo.json` as `worktree.setup`.
 
-Start the container of the worktree in `PASEO_WORKTREE_PATH`, with the workspace mounted at the same path as on the host, as `isodev up` does. `git_worktree.mode` must be set; with `replace`, the worktree is replaced from `PASEO_SOURCE_CHECKOUT_PATH` (or `PASEO_ROOT_PATH`).
+Start the container of the worktree in `PASEO_WORKTREE_PATH`, with the workspace mounted at the same path as on the host, as `isodev up` does. `git_worktree.common_dir` must be set; with `inline`, the worktree is replaced from `PASEO_SOURCE_CHECKOUT_PATH` (or `PASEO_ROOT_PATH`).
 
 ```text
 isodev integration paseo setup
@@ -277,7 +279,7 @@ isodev int paseo install-provider --type=opencode-acp
 
 ### `isodev integration paseo enter`
 
-Open a shell in the container of the workspace that contains the current directory, for example from a Paseo workspace terminal.
+Open a shell in the container of the workspace that contains the current directory, for example from a Paseo workspace terminal. Environment variables listed in `lifecycle.on_exec.forward_env_vars` are forwarded.
 
 ```text
 isodev integration paseo enter
@@ -297,7 +299,7 @@ A worktree setup task and ACP agents for Zed (https://zed.dev).
 
 ### `isodev integration zed setup`
 
-Start a Zed worktree's container with the workspace at the same path as on the host, as `isodev up` does. `git_worktree.mode` must be set; with `replace`, the worktree is replaced from the main checkout, preserving a detached HEAD.
+Start a Zed worktree's container with the workspace at the same path as on the host, as `isodev up` does. `git_worktree.common_dir` must be set; with `inline`, the worktree is replaced from the main checkout, preserving a detached HEAD.
 
 Run it from the task that `isodev int zed install-task` installs; without flags it reads Zed's task variables.
 
@@ -372,7 +374,7 @@ The egress proxy runs on the host and adds credentials to HTTPS requests from co
 
 Credentials are stored in the macOS Keychain, in items that only Isodev reads without macOS asking you, or on Linux in files only you can read in `~/.config/isodev/secrets/`. Enter them with the `set`, `oauth-login`, `import-key` and `login` commands.
 
-Run the proxy with `serve`, or `install` it to start when you log in, and set `egress_proxy.enabled: true` so that new containers use it. Setup guide: https://isodev.dyszkiewicz.me/docs/egress-proxy/
+Run the proxy with `serve`, or `install` it to start when you log in, and set `egress_proxy.enabled: true` so that new containers use it. Setup guide: https://isodev.dyszkiewicz.me/docs/egress-proxy/setup/
 
 **Commands:**
 

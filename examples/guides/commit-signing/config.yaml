@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=https://isodev.dyszkiewicz.me/config.schema.json
+# Git commits and tags signed by the egress proxy on the host, with an SSH key
+# that never enters the container.
+image: isodev-commit-signing:latest
+build:
+  context: image
+egress_proxy:
+  enabled: true
+volumes:
+  # Git's signing program, which asks the proxy for signatures.
+  - type: bind
+    source: bin/isodev-ssh-sign
+    target: /usr/local/bin/isodev-ssh-sign
+    read_only: true
+lifecycle:
+  on_create:
+    scripts:
+      - file: hooks/configure-commit-signing.sh

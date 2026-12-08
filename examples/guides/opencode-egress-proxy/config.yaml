@@ -1,0 +1,21 @@
+# yaml-language-server: $schema=https://isodev.dyszkiewicz.me/config.schema.json
+# OpenCode with API keys that the egress proxy on the host adds to requests.
+image: isodev-opencode-egress-proxy:latest
+build:
+  context: image
+egress_proxy:
+  enabled: true
+  api_keys:
+    # OpenCode Go takes its key as a bearer token for some models and in
+    # X-Api-Key for others. The proxy replaces whichever one OpenCode sends.
+    - name: opencode-go
+      hosts: [opencode.ai]
+      modify_headers:
+        replace:
+          - name: Authorization
+            value: "Bearer {token}"
+          - name: X-Api-Key
+            value: "{token}"
+environment:
+  # A placeholder that the proxy replaces with the key.
+  OPENCODE_API_KEY: isodev-egress-proxy

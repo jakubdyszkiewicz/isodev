@@ -15,4 +15,4 @@ volumes:
 lifecycle:
   on_start:
     scripts:
-      - file: hooks/docker.sh
+      - file: hooks/start-docker-daemon.sh

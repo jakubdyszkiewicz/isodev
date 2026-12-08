@@ -22,7 +22,7 @@ func gitIn(dir string, args ...string) (string, error) {
 
 func TestZedSetupTeardownDocker(t *testing.T) {
 	testutil.RequireDocker(t)
-	testutil.Config(t, "image: ubuntu:24.04\ncommand: [sleep, infinity]\ngit_worktree:\n  mode: replace\n")
+	testutil.Config(t, "image: ubuntu:24.04\ncommand: [sleep, infinity]\ngit_worktree:\n  common_dir: inline\n")
 	root := t.TempDir()
 	repo, work := filepath.Join(root, "repo"), filepath.Join(root, "work")
 	for _, args := range [][]string{{"init", "-q", repo}, {"-C", repo, "-c", "user.name=Test", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-qm", "initial"}, {"-C", repo, "worktree", "add", "--detach", work}} {
@@ -154,7 +154,7 @@ func TestCLIOutputIntegration(t *testing.T) {
 
 func TestPaseoSetupWithoutBranch(t *testing.T) {
 	testutil.RequireDocker(t)
-	testutil.Config(t, "image: ubuntu:24.04\ngit_worktree:\n  mode: replace\n")
+	testutil.Config(t, "image: ubuntu:24.04\ngit_worktree:\n  common_dir: inline\n")
 	root := t.TempDir()
 	repo, work := filepath.Join(root, "repo"), filepath.Join(root, "work")
 	for _, args := range [][]string{{"init", "-q", repo}, {"-C", repo, "-c", "user.name=Test", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-qm", "initial"}, {"-C", repo, "worktree", "add", "-qb", "feature/check", work}} {
@@ -342,8 +342,8 @@ func TestIntegrationsRequireWorktreeMode(t *testing.T) {
 		cmd.SetOut(io.Discard)
 		cmd.SetErr(io.Discard)
 		cmd.SetArgs(args)
-		if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "set git_worktree.mode") {
-			t.Fatalf("%v: expected a git_worktree.mode error, got %v", args, err)
+		if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "set git_worktree.common_dir") {
+			t.Fatalf("%v: expected a git_worktree.common_dir error, got %v", args, err)
 		}
 	}
 	if info, err := os.Lstat(filepath.Join(work, ".git")); err != nil || !info.Mode().IsRegular() {
@@ -363,7 +363,7 @@ func TestGitWorktreeModesDocker(t *testing.T) {
 	config := func(mode string) {
 		content := "image: isodev-test-git:latest\nbuild:\n  context: image\n"
 		if mode != "" {
-			content += "git_worktree:\n  mode: " + mode + "\n"
+			content += "git_worktree:\n  common_dir: " + mode + "\n"
 		}
 		if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(content), 0600); err != nil {
 			t.Fatal(err)
@@ -402,17 +402,17 @@ func TestGitWorktreeModesDocker(t *testing.T) {
 		config("")
 		_, work := newWorktree(t)
 		_, stderr := up(t, work)
-		if !strings.Contains(stderr, "is a Git worktree") || !strings.Contains(stderr, "git_worktree.mode") {
+		if !strings.Contains(stderr, "is a Git worktree") || !strings.Contains(stderr, "git_worktree.common_dir") {
 			t.Fatalf("missing warning: %s", stderr)
 		}
-		config("none")
+		config("off")
 		if _, stderr, err := run("up", "--workspace", work); err != nil || strings.Contains(stderr, "warning") {
-			t.Fatalf("explicit none: %v: %s", err, stderr)
+			t.Fatalf("explicit off: %v: %s", err, stderr)
 		}
 	})
 
-	t.Run("mount-common-dir", func(t *testing.T) {
-		config("mount-common-dir")
+	t.Run("mount", func(t *testing.T) {
+		config("mount")
 		repo, work := newWorktree(t)
 		r, _ := up(t, work)
 		common := filepath.Join(repo, ".git")
@@ -435,7 +435,7 @@ func TestGitWorktreeModesDocker(t *testing.T) {
 	})
 
 	t.Run("switch with recreate", func(t *testing.T) {
-		config("mount-common-dir")
+		config("mount")
 		repo, work := newWorktree(t)
 		up(t, work)
 		recreate := func(t *testing.T) container.Record {
@@ -450,7 +450,7 @@ func TestGitWorktreeModesDocker(t *testing.T) {
 			}
 			return r
 		}
-		config("replace")
+		config("inline")
 		// Without --recreate, the existing container and worktree stay as they are.
 		if _, stderr, err := run("up", "--workspace", work); err != nil {
 			t.Fatalf("up: %v: %s", err, stderr)
@@ -463,7 +463,7 @@ func TestGitWorktreeModesDocker(t *testing.T) {
 			t.Fatalf("not replaced by --recreate: %v, %+v", err, r)
 		}
 		commitIn(t, r, "while replaced")
-		config("mount-common-dir")
+		config("mount")
 		r = recreate(t)
 		if info, err := os.Lstat(filepath.Join(work, ".git")); err != nil || !info.Mode().IsRegular() || r.GitCommonDir != filepath.Join(repo, ".git") {
 			t.Fatalf("not restored by --recreate: %v, %+v", err, r)
@@ -477,8 +477,8 @@ func TestGitWorktreeModesDocker(t *testing.T) {
 		}
 	})
 
-	t.Run("replace", func(t *testing.T) {
-		config("replace")
+	t.Run("inline", func(t *testing.T) {
+		config("inline")
 		repo, work := newWorktree(t)
 		r, _ := up(t, work)
 		if info, err := os.Lstat(filepath.Join(work, ".git")); err != nil || !info.IsDir() {
@@ -486,7 +486,7 @@ func TestGitWorktreeModesDocker(t *testing.T) {
 		}
 		commitIn(t, r, "agent")
 		// Changing the mode doesn't affect a replaced worktree.
-		config("none")
+		config("off")
 		out, _, err := run("down", "--workspace", work, "-o", "json")
 		if err != nil {
 			t.Fatal(err)

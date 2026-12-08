@@ -39,7 +39,4 @@ Docker Desktop doesn't route traffic from the Mac to container addresses; use [T
 
 With Tailscale in each container, every container is a device on your tailnet, reachable by its tailnet address or by its name with [MagicDNS](https://tailscale.com/kb/1081/magicdns), such as `http://isodev-<hash>:3000`, from any of your devices. It works the same wherever Docker runs, so it suits Isodev on a development server that you reach from your laptop. Containers can also reach the services on your tailnet.
 
-Follow one of the guides:
-
-- [Tailscale](../guides/tailscale) gives each container a network device, so every program in it reaches your tailnet. It needs the `NET_ADMIN` capability and the `/dev/net/tun` device.
-- [Tailscale (userspace)](../guides/tailscale-userspace) needs no extra permissions. Programs in the container reach your tailnet through a proxy.
+Follow the [Tailscale](../guides/tailscale) guide. It gives each container either a network device, so every program in it reaches your tailnet, or userspace networking, which needs no extra permissions but reaches your tailnet through a proxy.

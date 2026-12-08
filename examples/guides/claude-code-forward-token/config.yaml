@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://isodev.dyszkiewicz.me/config.schema.json
+# Claude Code with a token from the host's environment.
+image: isodev-claude-code-forward-token:latest
+build:
+  context: image
+lifecycle:
+  on_exec:
+    forward_env_vars: [CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY]

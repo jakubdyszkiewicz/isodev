@@ -3,7 +3,7 @@ title: Docker Hub cache
 weight: 8
 ---
 
-Pull Docker Hub images through a cache on the host, so containers don't each download the same images. This guide builds on [Docker-in-Docker (privileged)](../docker). With [Sysbox](../docker-sysbox), replace `privileged: true` with `runtime: sysbox-runc` in `config.yaml`.
+Pull Docker Hub images through a cache on the host, so containers don't each download the same images. This guide builds on [Docker-in-Docker](../docker), with a privileged container. With Sysbox, replace `privileged: true` with `runtime: sysbox-runc` in `config.yaml`.
 
 ## Run the cache
 
@@ -21,7 +21,7 @@ Use the files in [`examples/guides/docker-hub-cache`](https://github.com/jakubdy
 
 {{< example-file path="guides/docker-hub-cache/image/Dockerfile" lang="dockerfile" name="~/.config/isodev/image/Dockerfile" >}}
 
-{{< example-file path="guides/docker-hub-cache/hooks/docker.sh" lang="sh" name="~/.config/isodev/hooks/docker.sh" >}}
+{{< example-file path="guides/docker-hub-cache/hooks/start-docker-daemon.sh" lang="sh" name="~/.config/isodev/hooks/start-docker-daemon.sh" >}}
 
 The inner daemon reaches the cache through the container's network gateway, which is the host. When the cache is unreachable, it pulls from Docker Hub directly.
 

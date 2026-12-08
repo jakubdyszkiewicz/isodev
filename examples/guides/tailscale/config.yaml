@@ -21,4 +21,4 @@ volumes:
 lifecycle:
   on_start:
     scripts:
-      - file: hooks/tailscale.sh
+      - file: hooks/start-tailscale.sh

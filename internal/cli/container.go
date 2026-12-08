@@ -189,8 +189,7 @@ func newContainerCommands() []*cobra.Command {
 		if err != nil {
 			return err
 		}
-		container.PreviewEnter(cmd.OutOrStdout(), r)
-		return nil
+		return container.PreviewEnter(cmd.OutOrStdout(), r)
 	})}
 	addWorkspaceFlag(enter, "workspace directory")
 

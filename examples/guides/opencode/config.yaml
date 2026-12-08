@@ -5,7 +5,7 @@ build:
   context: image
 volumes:
   # Provider credentials from `opencode auth login` on the host, copied into
-  # each new container by hooks/opencode.sh.
+  # each new container by hooks/copy-opencode-auth.sh.
   - type: bind
     source: ~/.local/share/opencode/auth.json
     target: /run/secrets/opencode-auth.json
@@ -13,4 +13,4 @@ volumes:
 lifecycle:
   on_create:
     scripts:
-      - file: hooks/opencode.sh
+      - file: hooks/copy-opencode-auth.sh

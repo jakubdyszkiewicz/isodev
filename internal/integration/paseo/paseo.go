@@ -152,8 +152,7 @@ func PreviewEnter(w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	container.PreviewEnter(w, r)
-	return nil
+	return container.PreviewEnter(w, r)
 }
 
 // Setup is the Paseo worktree setup hook.

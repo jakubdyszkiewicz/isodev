@@ -18,7 +18,7 @@ func PreviewProvision(w io.Writer, path string, opts Options) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintln(w, "# If the container exists, validate it and start it if stopped:")
+	fmt.Fprintln(w, "# If the container exists, validate it and start it if stopped, then rerun its on_start steps:")
 	shell.Print(w, "docker", "start", "<existing-container-id>")
 	cfg, err := config.Load()
 	if err != nil {
@@ -87,6 +87,7 @@ func previewCreate(w io.Writer, r Record, cfg config.Config, includeBuild bool) 
 		return err
 	}
 	shell.Print(w, append([]string{"docker"}, args...)...)
+	previewTrustEgressCA(w, r, cfg)
 	previewHooks(w, r, "on_start", cfg.Lifecycle.OnStart.Scripts)
 	previewHooks(w, r, "on_create", cfg.Lifecycle.OnCreate.Scripts)
 	fmt.Fprintln(w, "# Inspect the resulting container and write its workspace record; on failure remove newly created resources")
@@ -153,8 +154,13 @@ func PreviewLaunch(w io.Writer, container string, args []string, forwardPaseoEnv
 }
 
 // PreviewEnter describes Enter for r.
-func PreviewEnter(w io.Writer, r Record) {
-	shell.Print(w, append([]string{"docker"}, enterArgs(r.Container)...)...)
+func PreviewEnter(w io.Writer, r Record) error {
+	a, err := enterArgs(r.Container)
+	if err != nil {
+		return err
+	}
+	shell.Print(w, append([]string{"docker"}, a...)...)
+	return nil
 }
 
 // PreviewList describes List.

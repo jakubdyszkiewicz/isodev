@@ -1,0 +1,9 @@
+# yaml-language-server: $schema=https://isodev.dyszkiewicz.me/config.schema.json
+# OpenCode with API keys from the host's environment.
+image: isodev-opencode-forward-keys:latest
+build:
+  context: image
+lifecycle:
+  on_exec:
+    # The providers you use; OpenCode reads each from its own variable.
+    forward_env_vars: [ANTHROPIC_API_KEY, OPENAI_API_KEY, OPENCODE_API_KEY]

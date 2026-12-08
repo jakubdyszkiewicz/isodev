@@ -126,7 +126,7 @@ func TestImportEncryptedKey(t *testing.T) {
 // signing endpoint, and verifies it with the public key.
 func TestGitSignsCommitsThroughProxy(t *testing.T) {
 	requireCommands(t, "git", "curl", "ssh-keygen", "sh")
-	script, err := filepath.Abs("../../examples/guides/egress-proxy/bin/isodev-ssh-sign")
+	script, err := filepath.Abs("../../examples/guides/commit-signing/bin/isodev-ssh-sign")
 	if err != nil {
 		t.Fatal(err)
 	}

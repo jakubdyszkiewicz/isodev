@@ -30,7 +30,7 @@ var (
 		"Create the workspace's container, or start it if it is stopped. The workspace is mounted at `/workspaces/<directory-name>`; the Paseo and Zed integrations mount it at its host path instead.",
 		"Creating a container builds the configured image, then runs the `on_start` and `on_create` scripts. Starting a stopped container reruns the `on_start` scripts. A container that is already running is left as it is.",
 		"With `--recreate`, replace the container with one that uses the current configuration. Workspace files and private volumes stay, but the rest of the container's private filesystem is removed; add `--renew-volumes` to empty the private volumes too. The image is built before the old container is removed, so a failed build leaves it in place; if the new container's scripts fail, the old container cannot be recovered. Without an existing container, `--recreate` creates one.",
-		"If the workspace is a linked Git worktree, a new container follows `git_worktree.mode`: `mount-common-dir` also mounts the main repository's Git directory and the workspace at their host paths, and `replace` replaces the worktree's link first. A replaced worktree is restored first if the mode is set to something else. If the mode isn't set, `up` warns on stderr and Git won't work in the container.",
+		"If the workspace is a linked Git worktree, a new container follows `git_worktree.common_dir`: `mount` also mounts the main repository's Git directory and the workspace at their host paths, and `inline` replaces the worktree's link with an independent repository first. A replaced worktree is restored first if `common_dir` is set to something else. If it isn't set, `up` warns on stderr and Git won't work in the container.",
 	)
 
 	stopLong = "Stop the workspace's container and keep its private filesystem. `isodev up` starts it again and reruns the `on_start` scripts."
@@ -46,7 +46,10 @@ var (
 	)
 	execExample = "  isodev exec go test ./...\n  isodev exec --workspace ~/src/other sh -c 'echo $HOME'"
 
-	enterLong = "Open an interactive shell in the workspace's container: Fish if it is installed, otherwise Bash or `sh`."
+	enterLong = paragraphs(
+		"Open an interactive shell in the workspace's container: Fish if it is installed, otherwise Bash or `sh`.",
+		"Environment variables listed in `lifecycle.on_exec.forward_env_vars` are forwarded, with the values they have when the shell opens.",
+	)
 
 	lsLong = "List every Isodev container, running or stopped, with its workspace, status and name."
 	psLong = "List running Isodev containers with their workspace, status and name."
@@ -54,11 +57,11 @@ var (
 	integrationLong = "Optional integrations with Git worktrees, Paseo and Zed. The container commands work without them."
 
 	gitWorktreeLong = paragraphs(
-		"A linked worktree's `.git` file points into the main repository's Git directory, which a container that only mounts the worktree doesn't have. With `git_worktree.mode: replace`, `isodev up` and the Paseo and Zed setup replace the link with an independent repository, and `isodev down` and the teardowns restore it. These commands do the same by hand.",
+		"A linked worktree's `.git` file points into the main repository's Git directory, which a container that only mounts the worktree doesn't have. With `git_worktree.common_dir: inline`, `isodev up` and the Paseo and Zed setup replace the link with an independent repository, and `isodev down` and the teardowns restore it. These commands do the same by hand.",
 	)
 
-	replaceLong = paragraphs(
-		"Replace a linked Git worktree's `.git` file with an independent repository. The workspace files, current branch and commit stay in place. New commits are stored in the worktree's own repository, and the main checkout gets a remote, `isodev-NAME`, to fetch them from. `NAME` is the worktree's name in the main repository, the directory under `.git/worktrees/`.",
+	inlineLong = paragraphs(
+		"Replace a linked Git worktree's `.git` file with an independent repository, inline in the worktree, as `git_worktree.common_dir: inline` does. The workspace files, current branch and commit stay in place. New commits are stored in the worktree's own repository, and the main checkout gets a remote, `isodev-NAME`, to fetch them from. `NAME` is the worktree's name in the main repository, the directory under `.git/worktrees/`.",
 		"The worktree must be on a branch and have no staged or unstaged tracked changes. Untracked files are kept. The main checkout's cached `origin/*` refs and the branch's upstream are copied without contacting the remote; run `git fetch origin` to refresh them. The original worktree registration stays in place so the link can be restored.",
 	)
 
@@ -72,7 +75,7 @@ var (
 
 	paseoSetupLong = paragraphs(
 		"Paseo worktree setup hook; add it to `paseo.json` as `worktree.setup`.",
-		"Start the container of the worktree in `PASEO_WORKTREE_PATH`, with the workspace mounted at the same path as on the host, as `isodev up` does. `git_worktree.mode` must be set; with `replace`, the worktree is replaced from `PASEO_SOURCE_CHECKOUT_PATH` (or `PASEO_ROOT_PATH`).",
+		"Start the container of the worktree in `PASEO_WORKTREE_PATH`, with the workspace mounted at the same path as on the host, as `isodev up` does. `git_worktree.common_dir` must be set; with `inline`, the worktree is replaced from `PASEO_SOURCE_CHECKOUT_PATH` (or `PASEO_ROOT_PATH`).",
 	)
 
 	paseoTeardownLong = paragraphs(
@@ -91,12 +94,12 @@ var (
 	)
 	paseoInstallExample = "  isodev int paseo install-provider --type=claude\n  isodev int paseo install-provider --type=codex\n  isodev int paseo install-provider --type=opencode-acp"
 
-	paseoEnterLong = "Open a shell in the container of the workspace that contains the current directory, for example from a Paseo workspace terminal."
+	paseoEnterLong = "Open a shell in the container of the workspace that contains the current directory, for example from a Paseo workspace terminal. Environment variables listed in `lifecycle.on_exec.forward_env_vars` are forwarded."
 
 	zedLong = "A worktree setup task and ACP agents for Zed (https://zed.dev)."
 
 	zedSetupLong = paragraphs(
-		"Start a Zed worktree's container with the workspace at the same path as on the host, as `isodev up` does. `git_worktree.mode` must be set; with `replace`, the worktree is replaced from the main checkout, preserving a detached HEAD.",
+		"Start a Zed worktree's container with the workspace at the same path as on the host, as `isodev up` does. `git_worktree.common_dir` must be set; with `inline`, the worktree is replaced from the main checkout, preserving a detached HEAD.",
 		"Run it from the task that `isodev int zed install-task` installs; without flags it reads Zed's task variables.",
 	)
 
@@ -120,7 +123,7 @@ var (
 	egressProxyLong = paragraphs(
 		"The egress proxy runs on the host and adds credentials to HTTPS requests from containers, so that containers hold no credentials: a GitHub token, Claude and Codex subscriptions or API keys, API keys of other services from `egress_proxy.api_keys`, and logins of OAuth services from `egress_proxy.oauth`. It also signs Git commits with an SSH key. Connections to all other hosts pass through it unread.",
 		"Credentials are stored in the macOS Keychain, in items that only Isodev reads without macOS asking you, or on Linux in files only you can read in `~/.config/isodev/secrets/`. Enter them with the `set`, `oauth-login`, `import-key` and `login` commands.",
-		"Run the proxy with `serve`, or `install` it to start when you log in, and set `egress_proxy.enabled: true` so that new containers use it. Setup guide: "+docsURL+"egress-proxy/",
+		"Run the proxy with `serve`, or `install` it to start when you log in, and set `egress_proxy.enabled: true` so that new containers use it. Setup guide: "+docsURL+"egress-proxy/setup/",
 	)
 
 	egressServeLong = paragraphs(
