@@ -1,0 +1,84 @@
+@font-face {
+  font-family: Inter;
+  src: url(fonts/inter-latin-wght-normal.woff2);
+  font-weight: 100 900;
+  font-display: swap;
+}
+:root {
+  --paper:#faf9f5;
+  --ink:#1d1d1a;
+  --muted:#585853;
+  --line:#dcdcd5;
+  --orange:#f85a18;
+  --primary-hue:18deg;
+}
+.dark {
+  --paper:#171715;
+  --ink:#faf9f5;
+  --muted:#bfbbb5;
+  --line:#41413c;
+}
+body, .hextra-nav-container-blur {
+  font-family:Inter,sans-serif;
+  background:var(--paper);
+  color:var(--ink);
+}
+.hextra-nav-container-blur {box-shadow:0 1px var(--line)}
+nav.hextra-max-navbar-width {height:72px;gap:14px}
+nav > a:first-child {font-size:23px;letter-spacing:-1px;margin-right:24px}
+nav .hextra-search-trigger {margin-left:auto;background:transparent;border:1px solid var(--line);border-radius:7px}
+nav > a svg, nav button svg {max-width:21px}
+body:has(.landing) nav, .landing {max-width:1200px;margin:auto;padding-inline:32px}
+.intro {display:grid;grid-template-columns:52% 48%;align-items:center;padding:56px 0 60px}
+.release {display:inline-flex;align-items:center;gap:12px;font:13px monospace;color:var(--muted)}
+.release span {border:1px solid #ff682d66;background:#ff682d10;color:#bf400b;padding:3px 7px;border-radius:5px}
+.dark .release span {color:#ff945d}
+.intro h1 {font-size:clamp(44px,5.55vw,68px);font-weight:680;letter-spacing:-.065em;line-height:1.04;margin:24px 0 20px}
+.intro h1 span,.topics span {color:var(--orange)}
+.intro p {font-size:18px;line-height:1.6;letter-spacing:-.015em;max-width:495px;color:var(--muted)}
+.actions {display:flex;gap:12px;margin-top:30px}
+.actions a {display:flex;gap:15px;align-items:center;font-size:15px;font-weight:580;border:1px solid var(--line);padding:13px 21px;border-radius:7px}
+.actions a:first-child {background:var(--orange);color:#17120e;border-color:transparent}
+.actions a:hover {box-shadow:0 2px 0 var(--ink)}
+.actions svg,#copy svg {fill:none;stroke:currentColor;stroke-width:1.8}
+.stack {width:100%;--top:#fffefa;--side:#f3f2eb;--end:#d8d7ce}
+.accent {--top:#ff9657;--side:#ff671e;--end:#ee500e;color:#e95011}
+.quick,.topics {border-top:1px solid var(--line);padding:36px 0 44px}
+.landing h2 {font-size:30px;letter-spacing:-.05em;font-weight:650}
+.quick {display:grid;grid-template-columns:1fr auto;align-items:center}
+.quick a,.quick p {font-size:14px;color:var(--muted)}
+.quick a:hover,.topics a:hover,.release:hover {color:var(--orange)}
+.quick p,.terminal {grid-column:1/-1}
+.terminal {margin:20px 0 14px;background:#20201e;color:#faf9f5;border-radius:11px;overflow:hidden}
+.bar {display:flex;gap:26px;padding:0 24px;border-bottom:1px solid #40403e;background:#282826}
+.bar button {cursor:pointer;font-size:14px;color:#bebeba;padding:14px 0;border-bottom:2px solid transparent}
+.bar button:hover,.bar [aria-pressed=true] {color:white}
+.bar [aria-pressed=true] {border-color:var(--orange)}
+#copy {margin-left:auto;display:flex;align-items:center;gap:7px}
+.steps {padding:18px 24px;font-size:15px;line-height:2;overflow-wrap:anywhere}
+.steps code {display:block;padding-left:2ch;text-indent:-2ch}
+.steps code:before {content:'$ ';color:#ff8045}
+.topics h2 {margin-bottom:20px}
+.topics a {display:flex;justify-content:space-between;padding:15px 0;border-top:1px solid var(--line)}
+.content h1,.content h2 {letter-spacing:-.04em}
+.content p,.content li {line-height:1.8}
+@media(max-width:950px){
+  nav.hextra-max-navbar-width {gap:4px}
+  nav > a:first-child {margin-right:auto}
+  .intro p {font-size:16px}
+}
+@media(max-width:800px){
+  body:has(.landing) nav,.landing {padding-inline:20px}
+  .intro {grid-template-columns:1fr;gap:32px;padding:44px 0 28px}
+  .intro h1 {font-size:clamp(34px,10.6vw,60px)}
+  .stack {max-width:480px;justify-self:center}
+  .actions a {padding:12px 15px;font-size:14px;gap:8px}
+  .landing h2 {font-size:24px}
+  .quick a {font-size:12px}
+  .bar {padding:0 14px;gap:15px}
+  .steps {padding:16px;font-size:13px}
+}
+.credentials {display:flex;align-items:flex-start;gap:7px;margin-top:20px;font-size:14px;line-height:1.5;color:var(--muted)}
+.credentials svg {flex:none;margin-top:2px}
+.credentials a {color:var(--ink);text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
+.credentials a:hover {text-decoration-color:var(--orange)}

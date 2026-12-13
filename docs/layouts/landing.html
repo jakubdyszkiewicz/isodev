@@ -1,0 +1,79 @@
+{{ define "main" }}
+{{ partial "sidebar.html" (dict "context" . "disableSidebar" true) }}
+<main id="content" class="landing">
+  <section class="intro">
+    <div>
+      <a class="release" href="https://github.com/jakubdyszkiewicz/isodev/releases"><span>v0.2.0</span> Open source · Apache-2.0</a>
+      <h1>One container<br>per Git worktree<span>.</span></h1>
+      <p>Run coding agents and dev environments side by side in the same repo. Each worktree gets its own Docker container. Your files stay on the host.</p>
+      <div class="actions">
+        <a href="{{ relref . "docs/getting-started" }}">Get started <svg width="18" height="18" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></svg></a>
+        <a href="{{ relref . "docs/how-it-works" }}">How it works</a>
+      </div>
+      <div class="credentials">
+        <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+          <rect x="5" y="10" width="14" height="11" rx="2"/>
+          <path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/>
+        </svg>
+        <span>Keep credentials on the host with the optional <a href="{{ relref . "docs/egress-proxy/setup" }}">egress proxy</a>.</span>
+      </div>
+    </div>
+    {{ partial "containers.html" . }}
+  </section>
+  <section class="quick">
+    <h2>Quick start</h2>
+    <a href="{{ relref . "docs/getting-started" }}">Full installation guide ↗</a>
+    <div class="terminal">
+      <div class="bar">
+        {{ range $i, $item := slice (slice "Homebrew" "brew install jakubdyszkiewicz/tap/isodev") (slice "mise" "mise use --global github:jakubdyszkiewicz/isodev") (slice "Go" "go install github.com/jakubdyszkiewicz/isodev@latest") }}
+          <button data-command="{{ index $item 1 }}" aria-pressed="{{ eq $i 0 }}">{{ index $item 0 }}</button>
+        {{ end }}
+        <button id="copy" aria-label="Copy commands"><svg width="18" height="18" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V4q0-2-2-2H5Q3 2 3 4v9q0 2 2 2h1"/></svg><span aria-live="polite">Copy</span></button>
+      </div>
+      <div class="steps">
+        <code>brew install jakubdyszkiewicz/tap/isodev</code>
+        <code>isodev up</code>
+        <code>isodev enter</code>
+      </div>
+    </div>
+    <p>Run in your project directory with Docker running. Homebrew is for macOS. Use mise or Go 1.24+ on Linux or macOS.</p>
+  </section>
+  <section class="topics">
+    <h2>Explore the docs</h2>
+    {{ range slice "guides" "configuration" "git-worktrees" "integrations" "egress-proxy" "security" }}
+      {{ with site.GetPage (printf "/docs/%s" .) }}<a href="{{ .RelPermalink }}">{{ .Title }} <span>→</span></a>{{ end }}
+    {{ end }}
+  </section>
+</main>
+<script>
+  const methods = document.querySelectorAll('[data-command]')
+  const commands = document.querySelectorAll('.steps code')
+  const copyButton = document.querySelector('#copy')
+  const feedback = copyButton.querySelector('span')
+  let reset
+  methods.forEach(method => method.onclick = () => {
+    methods.forEach(button => button.setAttribute('aria-pressed', button === method))
+    commands[0].textContent = method.dataset.command
+    feedback.textContent = 'Copy'
+  })
+  copyButton.onclick = async () => {
+    const text = Array.from(commands, line => line.textContent).join('\n')
+    try {
+      await navigator.clipboard.writeText(text)
+      feedback.textContent = 'Copied!'
+    } catch {
+      const field = document.createElement('textarea')
+      field.value = text
+      field.style.position = 'fixed'
+      field.style.opacity = '0'
+      document.body.append(field)
+      field.select()
+      feedback.textContent = document.execCommand('copy') ? 'Copied!' : 'Copy failed'
+      field.remove()
+      copyButton.focus()
+    }
+    clearTimeout(reset)
+    reset = setTimeout(() => feedback.textContent = 'Copy', 2000)
+  }
+</script>
+{{ end }}

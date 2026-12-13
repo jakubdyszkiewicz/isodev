@@ -32,15 +32,25 @@ menu:
     - name: Documentation
       pageRef: /docs
       weight: 1
-    - name: Search
+    - name: Guides
+      pageRef: /docs/guides
       weight: 2
+    - name: CLI reference
+      pageRef: /docs/commands
+      weight: 3
+    - name: Search
+      weight: 4
       params:
         type: search
     - name: GitHub
       url: https://github.com/jakubdyszkiewicz/isodev
-      weight: 3
+      weight: 5
       params:
         icon: github
+    - name: Theme
+      weight: 6
+      params:
+        type: theme-toggle
 
 params:
   description: One Docker container per Git worktree, for running development environments and coding agents side by side.
@@ -50,14 +60,14 @@ params:
     logo:
       path: images/logo.svg
       dark: images/logo.svg # The cube works on both backgrounds.
-      width: 24
-      height: 24
+      width: 32
+      height: 32
   footer:
     displayCopyright: false
     displayPoweredBy: true
   theme:
-    default: system
-    displayToggle: true
+    default: light
+    displayToggle: false
   editURL:
     enable: true
     base: https://github.com/jakubdyszkiewicz/isodev/edit/main/docs/content
