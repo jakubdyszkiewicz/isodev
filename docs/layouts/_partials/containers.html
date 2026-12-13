@@ -1,0 +1,50 @@
+<svg class="stack" viewBox="0 0 550 490" role="img" aria-label="Three separate containers for the main, feat/auth and fix/api branches" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse">
+      <circle cx="8" cy="8" r=".9" fill="currentColor" opacity=".22"/>
+    </pattern>
+    <g id="box" stroke="#262622" stroke-linejoin="round" stroke-width="1.6">
+      <g transform="matrix(1 .44 1 -.44 0 0)">
+        <rect width="182" height="107" fill="var(--top)"/>
+        {{ range seq 12 10 172 }}
+          <path d="M{{ . }} 9v89" stroke-width=".8" opacity=".55"/>
+        {{ end }}
+        <rect x="4" y="5" width="174" height="97" fill="none" stroke-width=".8"/>
+      </g>
+      <g transform="skewY(23.75)">
+        <rect width="182" height="68" fill="var(--side)"/>
+        <path d="M0 5H182M0 63H182M6 0V68M176 0V68" stroke-width="1"/>
+        {{ range seq 12 10 162 }}
+          <path d="M{{ . }} 10h5v48h-5z" fill="#222" fill-opacity=".09" stroke-width=".9"/>
+        {{ end }}
+        <path d="M12 14h35v19H12z" fill="var(--side)" stroke="none"/>
+        <path d="M15 17l7 6-7 6m11 0h12" fill="none" stroke-width="3"/>
+      </g>
+      <g transform="translate(182 80) skewY(-23.75)">
+        <rect width="107" height="68" fill="var(--end)"/>
+        <path d="M5 5h97v58H5zM53 5v58M8 16h91M8 29h91M8 42h91M8 55h91" fill="none" stroke-width="1"/>
+        {{ range slice 14 41 63 90 }}
+          <path d="M{{ . }} 3h3v62h-3z" fill="var(--top)" stroke-width="1.2"/>
+        {{ end }}
+        <path d="M28 39h16v3H28zM63 39h16v3H63z" fill="var(--top)"/>
+      </g>
+    </g>
+    <g id="branch" stroke="currentColor" fill="none" stroke-width="1.6">
+      <circle cx="3" cy="2" r="2"/><circle cx="3" cy="14" r="2"/><circle cx="13" cy="3" r="2"/>
+      <path d="M3 4v8m0 0c0-6 10-1 10-7"/>
+    </g>
+  </defs>
+  <rect width="550" height="490" fill="url(#dots)"/>
+  <g stroke="currentColor" opacity=".45" stroke-dasharray="4 5" fill="none">
+    <path d="M71 41v335l182 80 107-47V74M253 121v335M21 354l287 126M310 431l134-59"/>
+  </g>
+  {{ range $i, $name := slice "fix/api" "feat/auth" "main" }}
+    <g transform="translate(71 {{ sub 309 (mul 118 $i) }})" {{ if eq $i 1 }}class="accent"{{ end }}>
+      <use href="#box"/>
+      <path d="M289 53h29l19-19h12" stroke="currentColor" fill="none"/>
+      <circle cx="289" cy="53" r="3" fill="currentColor"/>
+      <use href="#branch" x="360" y="26"/>
+      <text x="383" y="39" fill="currentColor" font-family="monospace" font-size="15">{{ $name }}</text>
+    </g>
+  {{ end }}
+</svg>
